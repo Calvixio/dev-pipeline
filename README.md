@@ -8,7 +8,7 @@ adopts them with short caller files. This repo holds no secrets.
 | --- | --- |
 | `ci-opennext.yml` | lint, typecheck, unit tests, OpenNext build, then **starts the built Worker locally and loads real pages** in Playwright at 390 and 1440 wide: HTTP 200, no console errors, screenshots as an artifact. Optional local Supabase. |
 | `reviewer.yml` | independent Claude review of the diff (read-only, no write token), posted as a PR review; fails on a blocking finding. Flags rebases and hands over the range-diff. |
-| `risk-gate.yml` | classifies the PR from changed **paths only** as `ask-first`, `standard` or `low-risk`; ask-first fails until an approver approves the current head commit. |
+| `risk-gate.yml` | classifies the PR from changed **paths only** as `ask-first`, `standard` or `low-risk`; ask-first fails until an approver approves the current head commit. The verdict is the **`risk-gate` commit status** (since v1.0.3): require that, not the job check, because the approval run overwrites it. |
 | `deploy-cloudflare.yml` | deploy on push to main (account pinned), smoke the live URL, `wrangler rollback` + GitHub issue on failure. |
 
 ## Adopt it in a project
@@ -99,6 +99,11 @@ are not available to PRs from forks.
 - **Skipped = passing.** GitHub treats a skipped required check as success.
   That's why the risk gate has its own caller file and both reviewer jobs
   are required.
+- **Every workflow run is its own check.** A required check fed by two
+  runs (the risk gate's `pull_request` and `pull_request_review` runs)
+  counts both, so a failed earlier run blocks after a later run passes.
+  Only a re-run of that same run replaces it. That's why the risk gate's
+  verdict is a commit status, where the newest write wins.
 - **Trust boundary.** On `pull_request` a PR supplies its own caller files,
   so CODEOWNERS on `.github/**` with required code owner review is what stops
   a PR from editing its own checks. See

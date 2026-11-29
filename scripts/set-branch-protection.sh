@@ -57,7 +57,11 @@ if [ ${#checks[@]} -eq 0 ]; then
     "ci / build + preview smoke"
     "reviewer / independent review"
     "reviewer / post review"
-    "risk-gate / risk gate"
+    # The risk gate's commit status (v1.0.3+), not its job check
+    # "risk-gate / risk gate": a failed job run from before the approval
+    # would keep blocking the PR, while the status is overwritten by the
+    # approval run. The caller must set fail_job: false.
+    "risk-gate"
   )
 fi
 
@@ -65,8 +69,8 @@ payload=$(node -e '
   const checks = process.argv.slice(1);
   process.stdout.write(JSON.stringify({
     // strict = branch must be up to date. app_id 15368 is the GitHub Actions
-    // app: the check must come from a workflow run, not a status posted
-    // with some other token.
+    // app: each check run or commit status must come from a workflow (its
+    // GITHUB_TOKEN), not from a status posted with some other token.
     required_status_checks: { strict: true, checks: checks.map((context) => ({ context, app_id: 15368 })) },
     enforce_admins: true,                                          // no --admin bypass, for anyone
     required_pull_request_reviews: {

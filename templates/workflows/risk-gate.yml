@@ -1,7 +1,8 @@
 # Copy to .github/workflows/risk-gate.yml in your project.
 #
 # Runs on pull_request and again on every review, so an approval clears an
-# ask-first PR without a re-push. Kept separate from pr-checks.yml so review
+# ask-first PR without a re-push: each run writes the "risk-gate" commit
+# status on the head commit, and the newest one wins. Kept separate from pr-checks.yml so review
 # events never create skipped (= passing) CI checks.
 
 # Pinning: @v1 follows the latest v1.x release (once the tag ruleset in
@@ -31,7 +32,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      statuses: write   # the verdict is the "risk-gate" commit status
     with:
       pipeline_ref: v1  # keep equal to the @ref above
       approvers: HelpOnTheWay-bit
+      # Branch protection requires the "risk-gate" commit status (see
+      # scripts/set-branch-protection.sh), not this job's check run, so the
+      # job does not also need to fail. Set true only if your branch
+      # protection still requires "risk-gate / risk gate".
+      fail_job: false
       # config_path: .github/risk-paths.yml   (default; read from the base branch)

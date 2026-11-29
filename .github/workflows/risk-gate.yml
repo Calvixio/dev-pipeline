@@ -3,7 +3,7 @@ name: risk-gate
 # Classifies a PR from its changed FILE PATHS only, never from PR text (an
 # agent can write anything in a PR description).
 #
-#   ask-first  any changed path matches an ask_first pattern. The check fails
+#   ask-first  any changed path matches an ask_first pattern. The gate fails
 #              until an approver approves the PR *at its current head commit*;
 #              an approval of an older commit does not carry over a rebase.
 #   low-risk   every changed path matches a low_risk pattern.
@@ -17,14 +17,32 @@ name: risk-gate
 # Callers trigger this on pull_request AND pull_request_review, so that an
 # approval re-runs the gate.
 #
+# THE VERDICT IS A COMMIT STATUS (since v1.0.3). Every run writes one commit
+# status, context "risk-gate", on the PR's head commit. Require that status,
+# pinned to the GitHub Actions app (15368), instead of the job's check run.
+# Why: each run of this workflow is its own check suite, and GitHub counts
+# every one of them. The failed run from `pull_request` stays failed after
+# the approval run passes, so an approved ask-first PR stays blocked until
+# someone re-runs the old run by hand. A commit status has one value per
+# context and source, and the newest write wins, so the approval run's
+# "success" replaces the earlier "failure".
+#
+# The job's own check run still fails until approval by default
+# (fail_job: true), so callers that require the job check keep working
+# unchanged. A caller that requires the status sets fail_job: false, so the
+# stale failed run of the job does not leave a red X on an approved PR.
+# Never set fail_job: false while a ruleset still requires the job check:
+# that job would then pass unapproved PRs.
+#
 # TRUST BOUNDARY: on pull_request the caller workflow file comes from the PR
 # head, so a PR could edit its caller (approvers, pipeline_ref, or remove the
-# job). This gate alone cannot stop that. The backstop is CODEOWNERS (read by
-# GitHub from the base branch) covering .github/**, plus branch protection's
-# "Require review from Code Owners" (scripts/set-branch-protection.sh turns it
-# on): any PR that edits a workflow needs the code owner's review, whatever
-# the workflow says. A stronger fix is an org ruleset "required workflow"
-# pinned to a dev-pipeline ref; see docs/agent-identity.md.
+# job), or add a workflow that writes its own "risk-gate" status with the
+# same token. This gate alone cannot stop that. The backstop is CODEOWNERS
+# (read by GitHub from the base branch) covering .github/**, plus branch
+# protection's "Require review from Code Owners" (scripts/set-branch-protection.sh
+# turns it on): any PR that edits a workflow needs the code owner's review,
+# whatever the workflow says. A stronger fix is an org ruleset "required
+# workflow" pinned to a dev-pipeline ref; see docs/agent-identity.md.
 
 on:
   workflow_call:
@@ -37,6 +55,13 @@ on:
         description: Caller's risk-path config, read from the PR's base commit.
         type: string
         default: .github/risk-paths.yml
+      fail_job:
+        description: >
+          Also fail this job's check run until approval (the pre-v1.0.3
+          behaviour). Set false only when branch protection requires the
+          "risk-gate" commit status instead of the job check.
+        type: boolean
+        default: true
       pipeline_repository:
         type: string
         default: Calvixio/dev-pipeline
@@ -48,6 +73,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  statuses: write
 
 jobs:
   gate:
@@ -55,7 +81,21 @@ jobs:
     if: github.event.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      STATUS_CONTEXT: risk-gate
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      # First, so a new head commit shows the gate as running, never as
+      # missing or as an older commit's verdict. If this run is cancelled by
+      # a newer one (concurrency), the newer one overwrites it.
+      - name: Mark the gate as pending
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=pending -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" \
+            -f description="Classifying the changed paths."
+
       # No checkout of the PR: only the API is read, so nothing from the PR
       # can execute in this job.
       - name: Fetch dev-pipeline defaults and scripts
@@ -70,7 +110,6 @@ jobs:
 
       - name: Read changed files
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # Current and previous path of every file, so moving a file out of
@@ -86,7 +125,6 @@ jobs:
 
       - name: Read caller config from base commit
         env:
-          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CONFIG_PATH: ${{ inputs.config_path }}
         run: |
@@ -119,7 +157,6 @@ jobs:
 
       - name: Label PR
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           RISK: ${{ steps.classify.outputs.risk }}
         run: |
@@ -131,12 +168,19 @@ jobs:
 
       - name: Require approval for ask-first paths
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           APPROVERS: ${{ inputs.approvers }}
           RISK: ${{ steps.classify.outputs.risk }}
+          FAIL_JOB: ${{ inputs.fail_job }}
         run: |
+          # The verdict, as the commit status branch protection requires.
+          # Descriptions are cut by GitHub at 140 characters.
+          verdict() {
+            gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+              -f state="$1" -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" \
+              -f description="$2"
+          }
+
           {
             echo "### Risk gate: \`$RISK\`"
             echo
@@ -160,6 +204,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$RISK" != ask-first ]; then
+            verdict success "$RISK: no ask-first paths changed."
             echo "Not ask-first; passing."
             exit 0
           fi
@@ -177,9 +222,24 @@ jobs:
           done
 
           if [ -n "$approved_by" ]; then
+            verdict success "ask-first: approved by $approved_by at ${HEAD_SHA:0:7}."
             echo "Approved by $approved_by at $HEAD_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          verdict failure "ask-first: needs an approving review from $APPROVERS on ${HEAD_SHA:0:7}."
           echo "**Waiting for approval** from one of: $APPROVERS, on head commit \`$HEAD_SHA\`. Approvals of earlier commits do not count." >> "$GITHUB_STEP_SUMMARY"
-          echo "::error::Ask-first paths changed. Needs an approving review from one of: $APPROVERS on commit $HEAD_SHA. See the job summary for the matching files."
-          exit 1
+          if [ "$FAIL_JOB" = true ]; then
+            echo "::error::Ask-first paths changed. Needs an approving review from one of: $APPROVERS on commit $HEAD_SHA. See the job summary for the matching files."
+            exit 1
+          fi
+          echo "::warning::Ask-first paths changed. The \"$STATUS_CONTEXT\" status is failure until one of: $APPROVERS approves commit $HEAD_SHA."
+
+      # Fail closed: if any step above broke, the status must not stay
+      # pending or keep an older verdict. Not run when the job is cancelled
+      # by a newer run, which writes its own status.
+      - name: Report a gate error
+        if: failure()
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=error -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" \
+            -f description="The risk gate could not run. See the log; re-run it."
