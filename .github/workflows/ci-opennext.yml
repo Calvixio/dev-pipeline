@@ -59,6 +59,17 @@ on:
         description: Empty = use the version in the project lockfile (supabase devDependency), else latest.
         type: string
         default: ""
+      supabase_exclude:
+        description: >
+          Supabase containers not to start (passed to `supabase start -x`),
+          separated by spaces or commas. The default leaves out only
+          developer tooling no app can depend on. Add any service your smoke
+          pages never use, e.g. "studio imgproxy mailpit realtime
+          edge-runtime logflare vector supavisor" for an app without
+          realtime, edge functions, image transforms, auth emails or the
+          pooler. Empty starts everything.
+        type: string
+        default: studio logflare vector
       playwright_version:
         type: string
         default: "1.64.1"
@@ -106,19 +117,77 @@ jobs:
           node-version: ${{ inputs.node_version }}
           cache: npm
 
-      - name: Install
-        run: npm ci
-
-      # Before the build: Next inlines NEXT_PUBLIC_* at build time.
+      # Supabase starts in the background before npm ci, so pulling and
+      # starting its containers (most of its time) overlaps the install. The
+      # wait step joins it before lint, so lint and every later step see the
+      # same database and env vars as before.
       - name: Set up Supabase CLI
         if: inputs.use_supabase
         uses: supabase/setup-cli@v3
         with:
           version: ${{ inputs.supabase_cli_version }}
-      - name: Start local Supabase and apply migrations + seed
+      - name: Start local Supabase in the background
+        if: inputs.use_supabase
+        env:
+          EXCLUDE: ${{ inputs.supabase_exclude }}
+        run: |
+          # Only names the CLI knows, so the input can't smuggle in flags.
+          known=" gotrue realtime storage-api imgproxy kong mailpit postgrest postgres-meta studio edge-runtime logflare vector supavisor "
+          list=""
+          for s in $(tr ',' ' ' <<<"$EXCLUDE"); do
+            case "$known" in
+              *" $s "*) list="${list:+$list,}$s" ;;
+              *) echo "::error::supabase_exclude: unknown service \"$s\". Known:$known"; exit 1 ;;
+            esac
+          done
+          args=()
+          if [ -n "$list" ]; then args=(-x "$list"); fi
+          echo "Starting: supabase start ${args[*]}"
+          cat > "$RUNNER_TEMP/supabase-start.sh" <<'EOF'
+          set -uo pipefail
+          supabase start "$@"
+          rc=$?
+          # The wait step runs in another shell, so the exit code goes to a
+          # file, renamed into place so it is never read half-written.
+          echo "$rc" > "$RUNNER_TEMP/supabase-start.rc.tmp"
+          mv "$RUNNER_TEMP/supabase-start.rc.tmp" "$RUNNER_TEMP/supabase-start.rc"
+          EOF
+          nohup bash "$RUNNER_TEMP/supabase-start.sh" "${args[@]}" > "$RUNNER_TEMP/supabase-start.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/supabase-start.pid"
+
+      - name: Install
+        run: npm ci
+
+      # Before the build: Next inlines NEXT_PUBLIC_* at build time.
+      - name: Wait for Supabase, then apply migrations + seed
         if: inputs.use_supabase
         run: |
-          supabase start
+          rc_file="$RUNNER_TEMP/supabase-start.rc"
+          pid=$(cat "$RUNNER_TEMP/supabase-start.pid")
+          started=$SECONDS
+          deadline=$((SECONDS + 900))
+          until [ -f "$rc_file" ]; do
+            # Re-check the file after kill -0: the script may have just finished.
+            if ! kill -0 "$pid" 2>/dev/null && [ ! -f "$rc_file" ]; then
+              echo "::error::The background supabase start exited without reporting a result. Its log:"
+              cat "$RUNNER_TEMP/supabase-start.log"
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::supabase start did not finish within 900s after npm ci. Its log so far:"
+              cat "$RUNNER_TEMP/supabase-start.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "::group::supabase start log (waited $((SECONDS - started))s after npm ci)"
+          cat "$RUNNER_TEMP/supabase-start.log"
+          echo "::endgroup::"
+          rc=$(cat "$rc_file")
+          if [ "$rc" != 0 ]; then
+            echo "::error::supabase start failed (exit $rc). Its log is in the group above."
+            exit 1
+          fi
           supabase db reset
           # Local dev keys only (well-known, throwaway). Masked anyway.
           supabase status -o env > "$RUNNER_TEMP/supabase.env"

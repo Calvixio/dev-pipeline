@@ -33,6 +33,8 @@ jobs:
       pipeline_ref: v1  # keep equal to the @ref above
       node_version: "24"
       # use_supabase: true            # starts local Supabase, db reset applies migrations + seed.sql
+      # supabase_exclude: studio imgproxy mailpit realtime edge-runtime logflare vector supavisor
+      #                               # containers the smoke pages never use; default: studio logflare vector
       # lint_command: npm run lint
       # typecheck_command: npx tsc --noEmit
       # preview_vars: |               # non-secret runtime vars for the preview only
