@@ -1,15 +1,18 @@
 # Copy to .github/workflows/deploy.yml in your project.
 #
 # Deploy on push to main, smoke test the live URL, roll back on failure.
-# Needs a CLOUDFLARE_API_TOKEN repository secret scoped to this one account
-# with "Workers Scripts: Edit" (plus whatever bindings the Worker uses).
-# Test against a staging Worker first: docs/staging-checklist.md.
+# Needs a CLOUDFLARE_API_TOKEN scoped to this one account with
+# "Workers Scripts: Edit" (plus whatever bindings the Worker uses).
+# Store it as a secret of a GitHub environment (Settings → Environments,
+# deployment branches: main only) and name that environment below. Then a
+# workflow pushed on another branch cannot read the token, and the caller
+# passes no secrets at all.
+# Test on a canary, then a staging Worker first: docs/staging-checklist.md.
 
-# Pinning: @v1 follows the latest v1.x release (once the tag ruleset in
-# docs/tag-ruleset.md is applied, only admins can move v1). The strongest
-# pin is a release's full commit SHA (e.g. v1.0.0's), with pipeline_ref
-# set to the same SHA. Find it with:
-#   git ls-remote https://github.com/Calvixio/dev-pipeline refs/tags/v1.0.0^{}
+# Pinning: the deploy workflow needs v1.2.0 or later. The v1 tag does not
+# include it. The strongest pin is the release's full commit SHA, with
+# pipeline_ref set to the same SHA. Find it with:
+#   git ls-remote https://github.com/Calvixio/dev-pipeline 'refs/tags/v1.2.0^{}'
 # Never pin to a branch: whatever is on it receives this repo's secrets.
 
 name: Deploy
@@ -27,18 +30,31 @@ permissions: {}
 
 jobs:
   deploy:
-    uses: Calvixio/dev-pipeline/.github/workflows/deploy-cloudflare.yml@v1
+    uses: Calvixio/dev-pipeline/.github/workflows/deploy-cloudflare.yml@v1.2.0  # TODO: pin the v1.2.0 commit SHA
     permissions:
       contents: read
       issues: write
     with:
-      pipeline_ref: v1  # keep equal to the @ref above
+      pipeline_ref: v1.2.0  # keep equal to the @ref above
+      environment: production  # TODO: the GitHub environment holding CLOUDFLARE_API_TOKEN
       account_id: 00000000000000000000000000000000  # TODO: the Cloudflare account this Worker lives in
       deployed_url: https://example.com            # TODO
       # wrangler_env: staging
       # build_env: |                               # public build-time values only
       #   NEXT_PUBLIC_SUPABASE_URL=https://xyz.supabase.co
+      # issue_assignee: your-github-login          # assigned issues notify your phone
+      #
+      # Smoke test: exactly one of smoke_paths and smoke_command.
       smoke_paths: |
         /
-    secrets:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # smoke_command: npx playwright test --project=smoke   # gets BASE_URL
+      # smoke_secret_names: |                      # secrets of the environment, given only to smoke_command
+      #   SITE_PASSWORD
+      # smoke_artifact_paths: |                    # never traces or videos
+      #   playwright-report/
+      #   test-results/**/*.png
+      # smoke_artifact_retention_days: 7
+      # preflight_command: node scripts/check-worker-secrets.mjs   # read-only checks; gets the token
+    # No secrets here: CLOUDFLARE_API_TOKEN comes from the environment above.
+    # Never `secrets: inherit` (it hands over every repository secret).
+    secrets: {}

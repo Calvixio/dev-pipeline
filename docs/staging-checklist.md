@@ -23,19 +23,36 @@ secrets), so prepare the exact commands and get Dan's yes.
 - [ ] **Staging secrets** set with `wrangler secret put --env staging`
       (Supabase URL/keys, Stripe test keys, webhook secret, gate password).
       Never in `wrangler.jsonc`, never in chat.
-- [ ] **CLOUDFLARE_API_TOKEN** in the repo's secrets: scoped to the one
-      account, Workers Scripts: Edit plus only the bindings it uses. A
-      separate staging-only token if the account allows it.
+- [ ] **GitHub environment `staging`** (deployment branches: `main` only),
+      named in the caller's `environment:` input (v1.2.0+).
+- [ ] **CLOUDFLARE_API_TOKEN** as a secret of the `staging` environment, not
+      a repository secret: scoped to the one account, Workers Scripts: Edit
+      plus only the bindings it uses. A separate staging-only token, so it
+      rotates on its own. Cloudflare cannot scope a token to one Worker, so
+      only the workflow keeps it on staging.
+- [ ] **Smoke secrets** (gate word, test sign-ins) as secrets of the same
+      environment, listed in `smoke_secret_names`.
+- [ ] **Public build values** (`NEXT_PUBLIC_*`) as **repository** variables:
+      `build_env` is evaluated in the caller job, which cannot see
+      environment variables.
 - [ ] **Gate**: the staging Worker keeps the shared-password gate on, so a
       crawler never indexes it.
 
 ## Proving deploy-cloudflare on staging
 
-1. Caller with `wrangler_env: staging`, `deployed_url:` the staging URL, and
-   `allowed_ref:` the branch you are testing from.
-2. Good deploy: the job summary shows the version ID and URL; smoke passes.
-3. Bad deploy: push a commit that makes `/` return 500. Expect: smoke fails,
-   `wrangler rollback` to the previous version, job fails, a
-   `Deploy failed: <repo> <sha>` issue is opened, and the staging URL serves
-   the previous version again.
+Before the first staging run, the release itself is proven on a throwaway
+canary repo and Worker (see `CHANGELOG.md`, v1.2.0).
+
+1. Caller with `environment: staging`, `wrangler_env: staging`,
+   `deployed_url:` the staging URL, and `allowed_ref: refs/heads/main`. An
+   environment limited to `main` gives its secrets to no other branch, so
+   test from `main` (dispatch-only first).
+2. Good deploy: the job summary shows the version ID, the previous version
+   and the URL; smoke passes; the run shows one `staging` Deployment.
+3. Bad deploy: merge a commit that makes `/` return 500 (or throws behind
+   the gate, if the smoke test reaches past it). Expect: smoke fails,
+   `wrangler rollback` to the previous version, the rollback is
+   **verified**, the job fails, a `Deploy failed (staging): <repo> <sha7>`
+   issue labelled `deploy-failed` and `staging` is opened and assigned, and
+   the staging URL serves the previous version again.
 4. Only after both pass does the production caller get merged.

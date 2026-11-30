@@ -9,7 +9,7 @@ adopts them with short caller files. This repo holds no secrets.
 | `ci-opennext.yml` | lint, typecheck, unit tests, OpenNext build, then **starts the built Worker locally and loads real pages** in Playwright at 390 and 1440 wide: HTTP 200, no console errors, screenshots as an artifact. Optional local Supabase, started in the background during `npm ci`, with `supabase_exclude` to skip containers the smoke pages never use. |
 | `reviewer.yml` | independent Claude review of the diff (read-only, no write token), posted as a PR review; fails on a blocking finding. Flags rebases and hands over the range-diff. |
 | `risk-gate.yml` | classifies the PR from changed **paths only** as `ask-first`, `standard` or `low-risk`; ask-first fails until an approver approves the current head commit. The verdict is the **`risk-gate` commit status** (since v1.0.3): require that, not the job check, because the approval run overwrites it. |
-| `deploy-cloudflare.yml` | deploy on push to main (account pinned), smoke the live URL, `wrangler rollback` + GitHub issue on failure. |
+| `deploy-cloudflare.yml` | deploy on push to main (account pinned), smoke the live URL with `smoke.mjs` or your own command, and on any failure after the deploy starts: `wrangler rollback`, **verify** the old version is live, and open a GitHub issue naming the environment. Runs in a GitHub environment so the token can be an environment secret. Needs **v1.2.0+**; see [Deploy](#deploy-v120). |
 
 ## Adopt it in a project
 
@@ -73,6 +73,9 @@ naming the version, never a moving tag like `@v1`. Its code can then change
 only through a dev-pipeline release. To upgrade: resolve the new version with
 `git ls-remote https://github.com/anthropics/claude-code-action 'refs/tags/vX.Y.Z^{}'`,
 read its changes, update the SHA and the comment in one PR, and release.
+Since v1.2.0, every action in `deploy-cloudflare.yml` is pinned the same way
+(`actions/checkout`, `setup-node`, `cache`, `upload-artifact`), because
+that job holds the deploy token.
 
 ## Reviewer auth
 
@@ -93,6 +96,30 @@ gh secret set ANTHROPIC_API_KEY -R OWNER/REPO
 
 If neither is set, the review job fails with a message naming both. Secrets
 are not available to PRs from forks.
+
+## Deploy (v1.2.0)
+
+`deploy-cloudflare.yml` changed a lot in v1.2.0; see [CHANGELOG.md](CHANGELOG.md).
+The `v1` tag does **not** include it, so pin the v1.2.0 commit SHA and set
+`pipeline_ref` to the same SHA. With an older `pipeline_ref` the job stops
+before building, because the rollback needs `scripts/deployed-version.mjs`.
+
+What a caller sets up:
+
+| What | Where | Notes |
+| --- | --- | --- |
+| `environment: <name>` | `with:` | The deploy job runs in that GitHub environment. Limit its deployment branches to `main`. |
+| `CLOUDFLARE_API_TOKEN` | secret of that environment | No longer `required`. The caller passes `secrets: {}`. Never `secrets: inherit`. The job's first step fails if the token is empty. |
+| Smoke secrets | secrets of that environment, named in `smoke_secret_names` | Up to 8. Exported to `smoke_command` only, masked. |
+| `NEXT_PUBLIC_*` build values | **repository** variables, passed in `build_env` | Inputs are evaluated in the caller job, which cannot read environment variables. |
+| `permissions` | caller job | `contents: read`, `issues: write` (unchanged). |
+
+New inputs, all optional. Left unset, each behaves as in v1.0.3:
+`environment`, `smoke_command` (with `BASE_URL` set; exactly one of
+`smoke_paths` and `smoke_command`), `smoke_secret_names`,
+`smoke_artifact_paths`, `smoke_artifact_retention_days`, `issue_assignee`,
+`preflight_command`. New outputs: `previous_version_id`, `rollback_result`,
+`smoke_outcome`.
 
 ## Things to know
 

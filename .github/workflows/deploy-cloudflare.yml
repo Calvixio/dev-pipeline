@@ -1,22 +1,30 @@
 name: deploy-cloudflare
 
 # Deploys an OpenNext/Cloudflare Worker on push to main, smoke tests the
-# deployed URL, and rolls back automatically if the smoke test fails.
+# deployed URL, and rolls back automatically if the deploy or smoke test fails.
 #
-#   1. Refuse to run unless the ref is the allowed one and the Worker config's
-#      account_id (if any) matches the account_id input.
-#   2. Record the currently deployed version (the rollback target).
-#   3. Build and deploy.
-#   4. Smoke test the deployed URL with the same Playwright check as CI.
-#   5. On smoke failure: wrangler rollback to the recorded version, fail the
-#      job, and open a GitHub issue (phone notification).
+#   1. Refuse to run unless the token is set, the ref is the allowed one and
+#      the Worker config's account_id (if any) matches the account_id input.
+#   2. Optional preflight_command (with the token), then build.
+#   3. Record the currently deployed version (the rollback target), deploy,
+#      read the new version back.
+#   4. Smoke test the deployed URL: smoke.mjs (smoke_paths) or the repo's own
+#      command (smoke_command).
+#   5. On any failure after the deploy started: wrangler rollback to the
+#      recorded version, verify it is live, fail the job, and open a GitHub
+#      issue naming the environment (assign it to get a phone notification).
 #      On success: version ID and URL go to the job summary.
 #
-# Secrets: CLOUDFLARE_API_TOKEN is passed only to the steps that call
-# wrangler, through env, never on a command line. No step uses set -x.
+# Secrets: CLOUDFLARE_API_TOKEN reaches only the preflight, record, deploy,
+# read and rollback steps, through env, never on a command line. Secrets named
+# in smoke_secret_names reach only the smoke step. No step uses set -x.
+# With `environment`, both can be secrets of that GitHub environment.
 #
-# NOT YET RUN ANYWHERE. First run is against a staging Worker; see
-# docs/staging-checklist.md.
+# Every new v1.2.0 input left unset behaves as v1.0.3, except the rollback
+# fixes. See CHANGELOG.md.
+#
+# NOT YET RUN ANYWHERE. Prove it on a canary repo first (CHANGELOG.md,
+# v1.2.0), then on a staging Worker (docs/staging-checklist.md).
 
 on:
   workflow_call:
