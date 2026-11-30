@@ -228,7 +228,7 @@ jobs:
             || format('node canary-smoke.mjs {0}', inputs.scenario) }}
       smoke_secret_names: >-
         ${{ inputs.scenario == 'mask' && fromJSON('"CANARY_DUMMY\nCANARY_DUMMY_MULTI"')
-            || inputs.scenario == 'mask-missing' && fromJSON('"CANARY_DUMMY\nCANARY_NOT_SET"')
+            || inputs.scenario == 'mask-missing' && fromJSON('"CANARY_DUMMY\nCANARY_DUMMY_MULTI\nCANARY_NOT_SET"')
             || '' }}
       smoke_artifact_paths: >-
         ${{ inputs.scenario == 'artifacts' && 'playwright-report/'
@@ -241,6 +241,12 @@ jobs:
     # environment ("Reuse workflows" docs). Unpassed, it would be empty.
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # Smoke secret slots, filled only for the mask scenarios (line n of
+      # smoke_secret_names names slot n). CANARY_NOT_SET is never created,
+      # so slot 3 is empty on purpose for mask-missing (R4).
+      SMOKE_SECRET_1: ${{ startsWith(inputs.scenario, 'mask') && secrets.CANARY_DUMMY || '' }}
+      SMOKE_SECRET_2: ${{ startsWith(inputs.scenario, 'mask') && secrets.CANARY_DUMMY_MULTI || '' }}
+      SMOKE_SECRET_3: ${{ inputs.scenario == 'mask-missing' && secrets.CANARY_NOT_SET || '' }}
 ```
 
 `ghost` is GitHub's placeholder account for deleted users. It cannot be
@@ -289,8 +295,8 @@ that is serving.
 |---|---|---|---|
 | R1 | `canary`: good, main, **first_deploy ✓** | 1, 15 (no token) | Job page shows environment `canary` with the URL. Preflight log prints `token: unset`. Record warns "no rollback target". Smoke passes. Live = R1. |
 | R2 | `canary`: good, main | 1, 4 | Summary shows new and previous version (R1's). Outputs: `previous_version_id` set, `rollback_result` `not attempted`, `smoke_outcome` `success`. Exactly **one** new `canary` Deployment for the run. Live = R2. |
-| R3 | `canary`: mask | 5 | **Expected to fail as written; skip R3 and R4 until item 4 is redesigned.** GitHub's docs say an environment secret reaches a reusable workflow only if the caller passes it, and `smoke_secret_names` reads names the caller never passes. The smoke log shows `CANARY_DUMMY=***`, and every line of `CANARY_DUMMY_MULTI` as `***`. Download the log and search for the first characters of each value in your own window. There must be no match. This also proves `secrets[...]` reads an **undeclared** environment secret. If R3 fails with "empty or not visible", item 4 needs a new design: stop and report. |
-| R4 | `canary`: mask-missing | 5 | Fails "Secret CANARY_NOT_SET is empty or not visible". Rollback runs, `verified`. Live = R3's version. |
+| R3 | `canary`: mask | 5 | The caller passes the environment-only secrets `CANARY_DUMMY` and `CANARY_DUMMY_MULTI` in slots `SMOKE_SECRET_1`/`2`. The smoke log shows `CANARY_DUMMY=***`, and every line of `CANARY_DUMMY_MULTI` as `***`. Download the log and search for the first characters of each value in your own window. There must be no match. This proves that environment-only secrets passed by name in slots reach the smoke step. Smoke passes. Live = R3. |
+| R4 | `canary`: mask-missing | 5 | Slots 1–2 are masked as in R3. It then fails with "SMOKE_SECRET_3 (for CANARY_NOT_SET) is empty", because slot 3 comes from a secret that was never created. Rollback runs, `verified`. Live = R3's version. |
 | R5 | `canary`: smoke-fail, assignee HelpOnTheWay-bit | 6 | `smoke_outcome` `failure`, rollback `verified`, run red. Issue titled `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary <sha7>`, labels `deploy-failed` and `canary` (created on first use), assigned, and your phone notifies. Live = R3's version. |
 | R6 | `canary`: worker-500, assignee HelpOnTheWay-bit | 6 | Same as R5, with a real HTTP 500 caught by the smoke test. Live is back to R3's version, not `broken on purpose`. `npx wrangler deployments status` lists R3's version at 100%. |
 | R7 | `canary`: deploy-then-fail | 7 | The Deploy step is red **after** wrangler uploaded and deployed. "Read deployed version" and smoke are skipped. Roll back runs and reports `verified` (this is the v1.0.3 gap). Live = R3's version. |
@@ -336,6 +342,11 @@ after a fix" in section 2.
   failure". Fixed in `c9e5f8d`.
 
 Nothing was deployed.
+
+Item 4 was then redesigned before R3 (`9cd9740`). The same docs mean that
+looking up a secret by name only finds secrets the caller passed. So smoke
+secrets now travel in declared slots `SMOKE_SECRET_1..8`, which the caller
+fills by name.
 
 ---
 
