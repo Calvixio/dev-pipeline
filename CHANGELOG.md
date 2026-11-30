@@ -170,3 +170,11 @@ Then tag (Dan), and pin bible-in-song's callers to the tag's commit SHA.
   `actions/checkout@v7`. The release must not rename any job:
   `ci-opennext`'s `build + preview smoke` and the risk gate are required
   checks.
+- **A token-holding pre-build check, in the release that builds task 11**
+  (bible-in-song `scripts/check-worker-secrets.mjs`). That check runs
+  `wrangler secret list` (Worker secret names only), so it needs
+  `CLOUDFLARE_API_TOKEN` before the build. Since v1.2.0, `preflight_command`
+  deliberately has no token (design section 5.2), so the check needs its own
+  step. It should be read-only by contract and separate from
+  `preflight_command`, and the token must stay out of every other repo-code
+  step.
