@@ -30,9 +30,19 @@ on:
         type: string
         required: true
       smoke_paths:
-        description: One path per line, "/path" or "/path | text that must appear".
+        description: >-
+          One path per line, "/path" or "/path | text that must appear", checked by
+          dev-pipeline's smoke.mjs. Set exactly one of smoke_paths and smoke_command.
         type: string
-        required: true
+        default: ""
+      smoke_command:
+        description: >-
+          Your own smoke test, run in the checked-out repo with BASE_URL set to
+          deployed_url (no trailing slash), e.g. `npx playwright test --project=staging-smoke`.
+          A non-zero exit triggers the same rollback as a smoke.mjs failure.
+          Set exactly one of smoke_paths and smoke_command.
+        type: string
+        default: ""
       wrangler_env:
         description: Optional wrangler environment (e.g. staging). Empty for the top-level config.
         type: string
@@ -150,9 +160,15 @@ jobs:
         env:
           ALLOWED_REF: ${{ inputs.allowed_ref }}
           DEPLOYED_URL: ${{ inputs.deployed_url }}
+          HAS_SMOKE_PATHS: ${{ inputs.smoke_paths != '' }}
+          HAS_SMOKE_COMMAND: ${{ inputs.smoke_command != '' }}
         run: |
           if [ -n "$GH_ENVIRONMENT" ] && ! [[ "$GH_ENVIRONMENT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
             echo "::error::environment may only contain letters, digits, ., - and _."
+            exit 1
+          fi
+          if [ "$HAS_SMOKE_PATHS" = "$HAS_SMOKE_COMMAND" ]; then
+            echo "::error::Set exactly one of smoke_paths and smoke_command. A deploy with no smoke test could never roll back."
             exit 1
           fi
           if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
@@ -289,6 +305,7 @@ jobs:
         run: sleep "$DELAY"
 
       - name: Install Playwright
+        if: inputs.smoke_command == ''
         env:
           PW_VERSION: ${{ inputs.playwright_version }}
         run: |
@@ -298,12 +315,18 @@ jobs:
 
       - name: Smoke test the deployed URL
         id: smoke
+        # No CLOUDFLARE_API_TOKEN here: this step runs the repo's own code.
         env:
           URL: ${{ inputs.deployed_url }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
+          SMOKE_COMMAND: ${{ inputs.smoke_command }}
         run: |
-          printf '%s\n' "$SMOKE_PATHS" > "$RUNNER_TEMP/smoke-paths.txt"
-          node "$RUNNER_TEMP/dev-pipeline/scripts/smoke.mjs" "$URL" "$RUNNER_TEMP/smoke-paths.txt" "$RUNNER_TEMP/screenshots"
+          if [ -n "$SMOKE_COMMAND" ]; then
+            BASE_URL="${URL%/}" bash -eo pipefail -c "$SMOKE_COMMAND"
+          else
+            printf '%s\n' "$SMOKE_PATHS" > "$RUNNER_TEMP/smoke-paths.txt"
+            node "$RUNNER_TEMP/dev-pipeline/scripts/smoke.mjs" "$URL" "$RUNNER_TEMP/smoke-paths.txt" "$RUNNER_TEMP/screenshots"
+          fi
 
       - name: Upload screenshots
         if: always()
