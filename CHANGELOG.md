@@ -47,10 +47,15 @@ With `smoke_command`, the repo's own Playwright gets its browsers, cached on
 
 ### Changed
 
-- **`CLOUDFLARE_API_TOKEN` is `required: false`.** Pass it, or store it as a
-  secret of `environment` and leave the caller's `secrets:` section out (an
-  empty `secrets: {}` fails actionlint). The first step fails clearly when
-  the token is empty.
+- **`CLOUDFLARE_API_TOKEN` can live in the environment, but the caller still
+  passes it.** Store it as a secret of `environment` and pass it by name
+  (`CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}`). GitHub resolves
+  the name inside the deploy job's environment. An unpassed secret is an
+  empty string with no error, per GitHub's "Reuse workflows" page: "The caller
+  workflow must still pass the secret". It stays `required: true`, as in
+  v1.0.3, so a caller that forgets it fails at the start. A first step also
+  fails clearly if the value is empty (for example, the secret is not set in
+  that environment).
 - **Failure issue:** title `Deploy failed (<env>): <repo> <sha7>`, where `<env>`
   is `environment`, else `wrangler_env`. With neither set, the v1.0.3 title is
   kept. It gets the prefix `ROLLBACK FAILED:` when the rollback failed or was
@@ -83,7 +88,8 @@ These apply even to a caller that sets none of the new inputs:
   `pipeline_ref` default is still `v1`, which does not have it.
 - To use an environment: create it (deployment branches: `main` only), move
   `CLOUDFLARE_API_TOKEN` (and any smoke secrets) into it, set
-  `environment:`, and leave the `secrets:` section out (an empty `secrets: {}` fails actionlint). Never `secrets: inherit`.
+  `environment:`, and keep passing `CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}`
+  in the caller's `secrets:`. Never `secrets: inherit`.
 - Public build values for `build_env` must be **repository** variables, not
   environment variables.
 - The very first deploy of a new Worker needs `first_deploy: true` for that

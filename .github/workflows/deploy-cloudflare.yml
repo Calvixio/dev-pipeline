@@ -139,11 +139,12 @@ on:
     secrets:
       CLOUDFLARE_API_TOKEN:
         description: >-
-          Pass it here, or leave it out and store it as a secret of `environment`.
-          Not `required: true`, because an environment secret cannot be passed by
-          the caller, and the alternative (`secrets: inherit`) would hand this
-          workflow every repository secret. The first step fails if it is empty.
-        required: false
+          The caller must pass it by name in its secrets: section, even when it
+          exists only as a secret of `environment`. GitHub then resolves it inside
+          this job's environment. Not passed, it is an empty string with no error
+          (GitHub docs, "Reuse workflows": "The caller workflow must still pass
+          the secret"). Never `secrets: inherit`.
+        required: true
     outputs:
       version_id:
         description: The deployed Worker version ID.
@@ -201,10 +202,12 @@ jobs:
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
         run: |
           if [ "$HAS_TOKEN" != "true" ]; then
+            # The caller must pass the secret by name even when it lives only in
+            # the environment; an unpassed or unset secret reads as empty here.
             if [ -n "$GH_ENVIRONMENT" ]; then
-              echo "::error::CLOUDFLARE_API_TOKEN is empty. Add it as a secret of the '$GH_ENVIRONMENT' environment (or pass it from the caller)."
+              echo "::error::CLOUDFLARE_API_TOKEN is empty. The caller job must pass it by name in its secrets: section, and it must be a secret of the '$GH_ENVIRONMENT' environment."
             else
-              echo "::error::CLOUDFLARE_API_TOKEN is empty. Pass it from the caller, or set the environment input and store it as that environment's secret."
+              echo "::error::CLOUDFLARE_API_TOKEN is empty. The caller job must pass it by name in its secrets: section. A secret that exists only in an environment is empty unless the environment input names that environment."
             fi
             exit 1
           fi

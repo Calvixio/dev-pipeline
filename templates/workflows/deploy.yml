@@ -5,8 +5,9 @@
 # "Workers Scripts: Edit" (plus whatever bindings the Worker uses).
 # Store it as a secret of a GitHub environment (Settings → Environments,
 # deployment branches: main only) and name that environment below. Then a
-# workflow pushed on another branch cannot read the token, and the caller
-# passes no secrets at all.
+# workflow pushed on another branch cannot read the token. The caller still
+# passes it by name (see `secrets:` below): GitHub resolves the name inside
+# the deploy job's environment.
 # Test on a canary, then a staging Worker first: docs/staging-checklist.md.
 
 # Pinning: the deploy workflow needs v1.2.0 or later. The v1 tag does not
@@ -55,7 +56,9 @@ jobs:
       #   test-results/**/*.png
       # smoke_artifact_retention_days: 7
       # preflight_command: node scripts/check-staging-target.mjs wrangler.jsonc   # runs before the build; no token
-    # No `secrets:` section: CLOUDFLARE_API_TOKEN comes from the environment
-    # above. Leave the section out entirely: an empty `secrets: {}` is
-    # rejected by actionlint. Never `secrets: inherit` (it hands over every
-    # repository secret).
+    # Pass the token by name even though it exists only in the environment
+    # above. Not passed, it is empty inside the deploy job (GitHub docs, "Reuse
+    # workflows": "The caller workflow must still pass the secret"). Never
+    # `secrets: inherit` (it hands over every repository secret).
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
