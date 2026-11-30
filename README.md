@@ -114,7 +114,8 @@ What a caller sets up:
 | `NEXT_PUBLIC_*` build values | **repository** variables, passed in `build_env` | Inputs are evaluated in the caller job, which cannot read environment variables. |
 | `permissions` | caller job | `contents: read`, `issues: write` (unchanged). |
 
-New inputs, all optional. Left unset, each behaves as in v1.0.3:
+New inputs, all optional. Left unset, each behaves as in v1.0.3 except
+`first_deploy` (see the CHANGELOG's behaviour changes):
 `environment`, `smoke_command` (with `BASE_URL` set; exactly one of
 `smoke_paths` and `smoke_command`), `smoke_secret_names`,
 `smoke_artifact_paths`, `smoke_artifact_retention_days`, `issue_assignee`,
