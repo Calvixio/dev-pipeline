@@ -36,6 +36,7 @@ unchanged. Design: bible-in-song `docs/plans/release-yml-design.md`, section 3.
 | `smoke_artifact_paths` | `""` (smoke.mjs screenshots) | What to upload from the smoke test. Paths naming a trace, zip or video are refused. |
 | `smoke_artifact_retention_days` | `30` | 1–90. |
 | `issue_assignee` | `""` | Assign the failure issue (GitHub Mobile notifies on assignment). |
+| `first_deploy` | `false` | Allows a deploy with no rollback target, for a Worker's very first deploy only. |
 | `preflight_command` | `""` | A repo check after `npm ci`, before the build, **without** the token (e.g. `check-staging-target.mjs`). |
 | `previous_version_id` (output) | | The rollback target. |
 | `rollback_result` (output) | | `not attempted`, `not needed`, `verified`, `ROLLBACK UNVERIFIED`, `ROLLBACK FAILED`, or `impossible (no previous version recorded)`. |
@@ -54,10 +55,25 @@ With `smoke_command`, the repo's own Playwright gets its browsers, cached on
   kept. It gets the prefix `ROLLBACK FAILED:` when the rollback failed or was
   unverified, and labels `deploy-failed` and `<env>`, created if missing. If the
   labels or assignee are rejected, it is opened again without them.
-- A **cancelled** run that had started deploying now rolls back and opens an
-  issue.
 - The artifact is named `deploy-smoke-report` when `smoke_artifact_paths` is
   set (otherwise `deploy-smoke-screenshots`, as before).
+
+### Behaviour changes
+
+These apply even to a caller that sets none of the new inputs:
+
+- **`deploy-failed` label.** Every failure issue is labelled `deploy-failed`
+  (created in the repo if missing), even with no `environment` or
+  `wrangler_env`. The title for such a caller is unchanged.
+- **An issue on a cancelled run.** A run cancelled after the Deploy step
+  started now rolls back (if the deploy went live) and opens a failure issue.
+  v1.0.3 opened no issue on cancel.
+- **No rollback target, no deploy.** If the live version cannot be read, the
+  job now fails before deploying, unless `first_deploy: true`. v1.0.3
+  deployed anyway with nothing to roll back to.
+- **Rollback after a failed deploy command, and verification.** These are the
+  item 8 and 9 fixes above. They change outcomes only for runs that would
+  otherwise have left a bad or unsmoked version live.
 
 ### What a caller must change
 
@@ -69,6 +85,8 @@ With `smoke_command`, the repo's own Playwright gets its browsers, cached on
   `environment:`, and pass `secrets: {}`. Never `secrets: inherit`.
 - Public build values for `build_env` must be **repository** variables, not
   environment variables.
+- The very first deploy of a new Worker needs `first_deploy: true` for that
+  run only. Remove it afterwards.
 - Permissions are unchanged: `contents: read`, `issues: write`.
 
 ### Canary checks before tagging
@@ -110,8 +128,12 @@ what to look at.
 8. **Deploy fails before going live** (item 8). A `deploy_command` of
    `exit 1`. Expect `rollback_result` `not needed` and the previous version
    still serving.
-9. **First deploy, smoke fails.** On a fresh Worker name, expect
-   `impossible (no previous version recorded)` and an issue saying so.
+9. **First deploy with `first_deploy: true`, smoke fails.** On a fresh
+   Worker name, expect a warning that there is no rollback target, the
+   deploy going ahead, `impossible (no previous version recorded)`, and an
+   issue saying so. Then run once more with `first_deploy: true` against the
+   now-live Worker: expect a warning to remove the flag, and the live
+   version recorded as the rollback target.
 10. **Rollback cannot verify** (item 9). Best effort: point the rollback at a
     version that is not live, or check by reading the code path. Expect the
     `ROLLBACK FAILED:` title prefix.
@@ -132,5 +154,19 @@ what to look at.
     `exit 1`: nothing is built or deployed.
 16. **Old `pipeline_ref`.** `pipeline_ref: v1`: the run stops at "Move
     dev-pipeline scripts" before building.
+17. **No rollback target without `first_deploy`.** On another fresh Worker
+    name, with `first_deploy` unset: the run fails at "Record currently
+    deployed version" with "Not deploying". The Deploy step is skipped,
+    `wrangler deployments list` for that name shows nothing, and an issue is
+    opened with the deploy step `skipped`.
 
 Then tag (Dan), and pin bible-in-song's callers to the tag's commit SHA.
+
+## Later
+
+- **Pin the other workflows' actions by SHA, in a separate release:**
+  `reviewer.yml` first (it hands the Claude credential to its steps), then
+  `ci-opennext.yml` and `risk-gate.yml`. These still use moving tags such as
+  `actions/checkout@v7`. The release must not rename any job:
+  `ci-opennext`'s `build + preview smoke` and the risk gate are required
+  checks.
