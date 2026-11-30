@@ -53,10 +53,12 @@ on:
         default: ""
       smoke_secret_names:
         description: >-
-          Up to 8 secret names, one per line (e.g. STAGING_SITE_PASSWORD), exported under
-          the same names to smoke_command only, and masked line by line. Normally secrets
-          of `environment`. Names starting CLOUDFLARE_, GITHUB_, RUNNER_, ACTIONS_ and a
-          few others are refused.
+          Names for the secret slots, one per line: the n-th non-blank line names the
+          environment variable that receives secret SMOKE_SECRET_n (up to 8). Each is
+          exported to smoke_command only, and masked line by line. The caller passes
+          the values, e.g. SMOKE_SECRET_1 set to secrets.STAGING_SITE_PASSWORD,
+          which may live only in `environment`. Names starting CLOUDFLARE_, GITHUB_,
+          RUNNER_, ACTIONS_ and a few others are refused.
         type: string
         default: ""
       smoke_artifact_paths:
@@ -145,6 +147,30 @@ on:
           (GitHub docs, "Reuse workflows": "The caller workflow must still pass
           the secret"). Never `secrets: inherit`.
         required: true
+      SMOKE_SECRET_1:
+        description: Value for the first name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_2:
+        description: Value for the second name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_3:
+        description: Value for the third name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_4:
+        description: Value for the 4th name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_5:
+        description: Value for the 5th name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_6:
+        description: Value for the 6th name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_7:
+        description: Value for the 7th name in smoke_secret_names. Optional.
+        required: false
+      SMOKE_SECRET_8:
+        description: Value for the 8th name in smoke_secret_names. Optional.
+        required: false
     outputs:
       version_id:
         description: The deployed Worker version ID.
@@ -264,11 +290,11 @@ jobs:
           [ -n "$WRANGLER_ENV" ] && flag="--env $WRANGLER_ENV"
           echo "WRANGLER_ENV_FLAG=$flag" >> "$GITHUB_ENV"
 
-      # Expressions cannot loop, so the names become a fixed 8-slot JSON
-      # array that the smoke step indexes with secrets[...]. Unused slots
-      # hold a name no one defines, which reads as empty. Only the named
-      # secrets reach the smoke step; toJSON(secrets) would also hand it
-      # the Cloudflare token.
+      # The names become a fixed 8-slot JSON array: slot n is the variable
+      # name for secret SMOKE_SECRET_n. Unused slots hold a placeholder name.
+      # A reusable workflow only sees secrets the caller passes (GitHub docs,
+      # "Reuse workflows"), so the values arrive as declared slots, never by
+      # looking up a secret by name.
       - name: Parse smoke_secret_names
         id: smoke_names
         env:
@@ -494,27 +520,28 @@ jobs:
       - name: Smoke test the deployed URL
         id: smoke
         # No CLOUDFLARE_API_TOKEN here: this step runs the repo's own code.
-        # Only the secrets named in smoke_secret_names (slots 1-8) reach it.
+        # Only the SMOKE_SECRET_1..8 slots the caller passes reach it, under the
+        # names given in smoke_secret_names.
         env:
           URL: ${{ inputs.deployed_url }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
           SMOKE_COMMAND: ${{ inputs.smoke_command }}
           SMOKE_SECRET_NAME_1: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[0] }}
-          SMOKE_SECRET_VALUE_1: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[0]] }}
+          SMOKE_SECRET_VALUE_1: ${{ secrets.SMOKE_SECRET_1 }}
           SMOKE_SECRET_NAME_2: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[1] }}
-          SMOKE_SECRET_VALUE_2: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[1]] }}
+          SMOKE_SECRET_VALUE_2: ${{ secrets.SMOKE_SECRET_2 }}
           SMOKE_SECRET_NAME_3: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[2] }}
-          SMOKE_SECRET_VALUE_3: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[2]] }}
+          SMOKE_SECRET_VALUE_3: ${{ secrets.SMOKE_SECRET_3 }}
           SMOKE_SECRET_NAME_4: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[3] }}
-          SMOKE_SECRET_VALUE_4: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[3]] }}
+          SMOKE_SECRET_VALUE_4: ${{ secrets.SMOKE_SECRET_4 }}
           SMOKE_SECRET_NAME_5: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[4] }}
-          SMOKE_SECRET_VALUE_5: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[4]] }}
+          SMOKE_SECRET_VALUE_5: ${{ secrets.SMOKE_SECRET_5 }}
           SMOKE_SECRET_NAME_6: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[5] }}
-          SMOKE_SECRET_VALUE_6: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[5]] }}
+          SMOKE_SECRET_VALUE_6: ${{ secrets.SMOKE_SECRET_6 }}
           SMOKE_SECRET_NAME_7: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[6] }}
-          SMOKE_SECRET_VALUE_7: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[6]] }}
+          SMOKE_SECRET_VALUE_7: ${{ secrets.SMOKE_SECRET_7 }}
           SMOKE_SECRET_NAME_8: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[7] }}
-          SMOKE_SECRET_VALUE_8: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[7]] }}
+          SMOKE_SECRET_VALUE_8: ${{ secrets.SMOKE_SECRET_8 }}
         run: |
           for i in 1 2 3 4 5 6 7 8; do
             name_var="SMOKE_SECRET_NAME_$i"
@@ -522,9 +549,14 @@ jobs:
             name="${!name_var}"
             value="${!value_var}"
             unset "$name_var" "$value_var"
-            [ "$name" = "DEV_PIPELINE_UNUSED_SLOT" ] && continue
+            if [ "$name" = "DEV_PIPELINE_UNUSED_SLOT" ]; then
+              if [ -n "$value" ]; then
+                echo "::warning::SMOKE_SECRET_$i is set but smoke_secret_names has no name for it; not exported."
+              fi
+              continue
+            fi
             if [ -z "$value" ]; then
-              echo "::error::Secret $name is empty or not visible to this job. Add it as a secret of the '${GH_ENVIRONMENT:-<environment input>}' environment."
+              echo "::error::SMOKE_SECRET_$i (for $name) is empty. The caller must pass it (SMOKE_SECRET_$i in its secrets: section), and the secret must have a value${GH_ENVIRONMENT:+ in the '$GH_ENVIRONMENT' environment}."
               exit 1
             fi
             # Mask every line, so a multi-line value is hidden piece by piece.

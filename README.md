@@ -110,7 +110,7 @@ What a caller sets up:
 | --- | --- | --- |
 | `environment: <name>` | `with:` | The deploy job runs in that GitHub environment. Limit its deployment branches to `main`. |
 | `CLOUDFLARE_API_TOKEN` | secret of that environment, **and passed by name** from the caller | `required: true`. The caller job passes `CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}` even though the secret exists only in the environment. GitHub resolves it inside the deploy job's environment, and unpassed it is empty with no error. Never `secrets: inherit`. The job's first step fails if the token is empty. |
-| Smoke secrets | secrets of that environment, named in `smoke_secret_names` | Up to 8. Exported to `smoke_command` only, masked. |
+| Smoke secrets | secrets of that environment, passed in slots `SMOKE_SECRET_1`…`SMOKE_SECRET_8` | Up to 8. Line *n* of `smoke_secret_names` names the variable slot *n* becomes. Exported to `smoke_command` only, masked. The caller passes each slot by name, e.g. `SMOKE_SECRET_1: ${{ secrets.STAGING_SITE_PASSWORD }}`. |
 | `NEXT_PUBLIC_*` build values | **repository** variables, passed in `build_env` | Inputs are evaluated in the caller job, which cannot read environment variables. |
 | `permissions` | caller job | `contents: read`, `issues: write` (unchanged). |
 

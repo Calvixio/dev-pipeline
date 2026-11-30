@@ -29,9 +29,12 @@ secrets), so prepare the exact commands and get Dan's yes.
       a repository secret: scoped to the one account, Workers Scripts: Edit
       plus only the bindings it uses. A separate staging-only token, so it
       rotates on its own. Cloudflare cannot scope a token to one Worker, so
-      only the workflow keeps it on staging.
+      only the workflow keeps it on staging. The caller still passes it by
+      name (`CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}`), or it
+      is empty in the deploy job.
 - [ ] **Smoke secrets** (gate word, test sign-ins) as secrets of the same
-      environment, listed in `smoke_secret_names`.
+      environment. The caller passes each in a slot (`SMOKE_SECRET_1: …`), and
+      `smoke_secret_names` names them.
 - [ ] **Public build values** (`NEXT_PUBLIC_*`) as **repository** variables:
       `build_env` is evaluated in the caller job, which cannot see
       environment variables.

@@ -32,7 +32,7 @@ unchanged. Design: bible-in-song `docs/plans/release-yml-design.md`, section 3.
 | --- | --- | --- |
 | `environment` | `""` (none) | The deploy job runs in this GitHub environment, so it can read its secrets, and GitHub records a Deployment with `deployed_url`. |
 | `smoke_command` | `""` | Your own smoke test, run in the repo with `BASE_URL`. Set exactly one of it and `smoke_paths` (which is no longer required). |
-| `smoke_secret_names` | `""` | Up to 8 secret names, exported under their own names to `smoke_command` only, each line masked. `CLOUDFLARE_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, `NODE_*`, `NPM_*`, `LD_*`, `PATH`-like names refused. |
+| `smoke_secret_names` + secrets `SMOKE_SECRET_1`…`8` | `""` / unset | Up to 8 secrets for `smoke_command` only, one per value. The caller passes each value in a declared slot (`SMOKE_SECRET_1: ${{ secrets.STAGING_SITE_PASSWORD }}`), and line *n* of `smoke_secret_names` names the variable slot *n* is exported as. Every line is masked. A named slot that is empty fails the run; a passed slot with no name only warns. `CLOUDFLARE_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, `NODE_*`, `NPM_*`, `LD_*` and `PATH`-like names are refused. Fixed slots because a reusable workflow only sees secrets the caller passes (GitHub's "Reuse workflows" page). |
 | `smoke_artifact_paths` | `""` (smoke.mjs screenshots) | What to upload from the smoke test. Paths naming a trace, zip or video are refused. |
 | `smoke_artifact_retention_days` | `30` | 1–90. |
 | `issue_assignee` | `""` | Assign the failure issue (GitHub Mobile notifies on assignment). |
@@ -119,12 +119,13 @@ what to look at.
 4. **Good deploy** (item 5). Smoke passes, the summary shows the new and
    previous version, `previous_version_id` is set, `rollback_result` is
    `not attempted`, and one Deployment is created.
-5. **Masking** (item 4). `smoke_secret_names: CANARY_DUMMY`, with a
-   `smoke_command` that prints it. The log shows `***`, never the value.
-   A multi-line dummy is masked on every line. A name that is not set fails
-   with "empty or not visible". Also confirm that `secrets[...]` reads an
-   environment secret the workflow does not declare. If it does not, item 4
-   needs a different design.
+5. **Masking** (item 4). The caller passes `SMOKE_SECRET_1`/`2` from the
+   environment-only secrets `CANARY_DUMMY` and `CANARY_DUMMY_MULTI`, with
+   `smoke_secret_names` naming them, and a `smoke_command` that prints them.
+   The log shows `***`, never the value, and a multi-line value is masked on
+   every line. A third name whose slot (`SMOKE_SECRET_3`, from the unset
+   `CANARY_NOT_SET`) is empty fails with "SMOKE_SECRET_3 (for CANARY_NOT_SET)
+   is empty".
 6. **Deliberate bad deploy that must roll back** (items 3, 9, 10). Deploy a
    good version, then deploy a commit whose `smoke_command` fails (`exit 1`,
    then again with a Worker that returns 500 on `/`). Expect `smoke_outcome`
