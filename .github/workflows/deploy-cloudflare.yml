@@ -105,6 +105,13 @@ on:
           use it for read-only checks only.
         type: string
         default: ""
+      first_deploy:
+        description: >-
+          Set true only for the very first deploy of a Worker. Otherwise the job
+          refuses to deploy when it cannot read the live version, because there
+          would be nothing to roll back to. Remove it once the first deploy is done.
+        type: boolean
+        default: false
       build_command:
         type: string
         default: npx opennextjs-cloudflare build
@@ -415,17 +422,31 @@ jobs:
         id: previous
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
+        # Without a rollback target, a failed smoke test would leave the bad
+        # version live. So no target means no deploy, unless the caller says
+        # this Worker has never been deployed (first_deploy: true).
         run: |
           prev=""
           # shellcheck disable=SC2086
           if npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/before.json" 2> "$RUNNER_TEMP/before.err"; then
             prev=$(node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/before.json") || prev=""
           else
-            echo "Could not read current deployment (first deploy?):"
+            echo "Could not read the current deployment:"
             cat "$RUNNER_TEMP/before.err"
           fi
           echo "version_id=$prev" >> "$GITHUB_OUTPUT"
-          echo "Rollback target: ${prev:-none}"
+          if [ -n "$prev" ]; then
+            echo "Rollback target: $prev"
+            if [ "$FIRST_DEPLOY" = "true" ]; then
+              echo "::warning::first_deploy is true but $prev is already live. Remove first_deploy from the caller."
+            fi
+          elif [ "$FIRST_DEPLOY" = "true" ]; then
+            echo "::warning::first_deploy is true: deploying with no rollback target. A failed smoke test will leave this version live."
+          else
+            echo "::error::Could not read the live version, so there would be nothing to roll back to. Not deploying. If this Worker has never been deployed, set first_deploy: true for this one run."
+            exit 1
+          fi
 
       # Deploy and "Read deployed version" are separate steps on purpose. In
       # v1.0.3 they were one step, so a deploy that went live but whose status
