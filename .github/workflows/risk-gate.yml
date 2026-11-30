@@ -23,9 +23,18 @@ name: risk-gate
 # Why: each run of this workflow is its own check suite, and GitHub counts
 # every one of them. The failed run from `pull_request` stays failed after
 # the approval run passes, so an approved ask-first PR stays blocked until
-# someone re-runs the old run by hand. A commit status has one value per
-# context and source, and the newest write wins, so the approval run's
-# "success" replaces the earlier "failure".
+# someone re-runs the old run by hand. GitHub keeps one value per status
+# context on a commit, across all sources: the newest write wins, whoever
+# wrote it. So the approval run's "success" replaces the earlier "failure".
+#
+# The same rule means any account or app that can write statuses on this
+# repo can BLOCK a PR, by writing "risk-gate" after the gate does (any
+# state: a write from outside the Actions app no longer satisfies the
+# pinned requirement). It cannot UNBLOCK one: branch protection accepts
+# "risk-gate" only from app 15368, so a "success" from anyone else does
+# not count. The fix for a blocked PR is to re-run this gate. (A workflow
+# in this repo writes as app 15368 too, so it could unblock; see TRUST
+# BOUNDARY below.)
 #
 # The job's own check run still fails until approval by default
 # (fail_job: true), so callers that require the job check keep working
