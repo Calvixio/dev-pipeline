@@ -37,6 +37,14 @@ on:
         description: Optional wrangler environment (e.g. staging). Empty for the top-level config.
         type: string
         default: ""
+      environment:
+        description: >-
+          Optional GitHub environment for the deploy job (e.g. staging). The job then
+          reads that environment's secrets, and GitHub records a Deployment with
+          deployed_url. A caller job using `uses:` cannot declare an environment itself.
+          Empty: no environment, as in v1.0.3.
+        type: string
+        default: ""
       allowed_ref:
         description: The only ref this workflow will deploy from.
         type: string
@@ -94,6 +102,14 @@ jobs:
     name: deploy + smoke + rollback
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Declared here because a reusable workflow's caller job cannot take
+    # `environment:`. When this job declares one, GitHub uses that
+    # environment's secret over any same-named secret the caller passes.
+    # An empty name means no environment.
+    # TODO: confirm both on the canary before tagging v1.2.0.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.environment != '' && inputs.deployed_url || '' }}
     permissions:
       contents: read
       issues: write
@@ -108,12 +124,18 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account_id }}
       WRANGLER_ENV: ${{ inputs.wrangler_env }}
+      GH_ENVIRONMENT: ${{ inputs.environment }}
     steps:
       - name: Check ref and inputs
         env:
           ALLOWED_REF: ${{ inputs.allowed_ref }}
           DEPLOYED_URL: ${{ inputs.deployed_url }}
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
+          if [ -n "$ENVIRONMENT" ] && ! [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::environment may only contain letters, digits, ., - and _."
+            exit 1
+          fi
           if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
             echo "::error::Refusing to deploy $GITHUB_REF; only $ALLOWED_REF may deploy."
             exit 1
@@ -367,5 +389,6 @@ jobs:
             echo "- Version ID: \`$VERSION\`"
             echo "- URL: $URL"
             echo "- Previous version (rollback target): \`${PREV:-none}\`"
-            echo "- Environment: ${WRANGLER_ENV:-top-level}"
+            echo "- Wrangler environment: ${WRANGLER_ENV:-top-level}"
+            echo "- GitHub environment: ${GH_ENVIRONMENT:-none}"
           } >> "$GITHUB_STEP_SUMMARY"
