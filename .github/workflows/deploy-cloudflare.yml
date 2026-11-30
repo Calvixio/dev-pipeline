@@ -259,6 +259,41 @@ jobs:
           CMD: ${{ inputs.build_command }}
         run: bash -eo pipefail -c "$CMD"
 
+      # With smoke_command, the repo's own Playwright (from npm ci) runs the
+      # smoke test and needs its own browser build. Installed before the
+      # deploy, so the new version is live untested for as short a time as
+      # possible, and an install failure stops the run before it deploys.
+      - name: Find the repo's Playwright version
+        id: repo_pw
+        if: inputs.smoke_command != ''
+        run: |
+          if version=$(node -p 'require("playwright-core/package.json").version' 2>/dev/null); then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "Repo Playwright $version"
+          else
+            echo "::notice::smoke_command is set but the repo has no playwright-core installed; not installing browsers."
+          fi
+
+      - name: Cache Playwright browsers
+        id: repo_pw_cache
+        if: steps.repo_pw.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.repo_pw.outputs.version }}-chromium
+
+      - name: Install Playwright browsers for the repo
+        if: steps.repo_pw.outputs.version != ''
+        env:
+          CACHE_HIT: ${{ steps.repo_pw_cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then
+            # Browsers come from the cache; the OS libraries they need do not.
+            npx --no-install playwright install-deps chromium
+          else
+            npx --no-install playwright install --with-deps chromium
+          fi
+
       - name: Record currently deployed version (rollback target)
         id: previous
         env:
