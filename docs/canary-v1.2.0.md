@@ -327,15 +327,17 @@ prompts for the value or reads it from a pipe in Dan's own terminal.
    ID is not secret and lives in the files.
 5. **Create the Cloudflare token** (Cloudflare dashboard → My Profile → API
    Tokens → Create Token → Custom):
-   - Permissions: **Account · Workers Scripts · Edit**. Nothing else.
-   - Account resources: Include → the one account `6fb72478…ad07`.
+   - Permissions: **Account · Workers Scripts · Edit** and
+     **Account · Account Settings · Read**. Nothing else.
+   - Account resources: Include → the one account
+     `6fb72478c48ec16f3a1fd9a02981ad07` only.
    - Zone resources: none. No zone permission at all.
    - TTL: start today, **end 7 days from today**.
    - Name it `deploy-canary v1.2.0 (expires <date>)`.
 
    If a run fails with an error that names a missing permission, add only
-   that one (as #60's table says: R2 Storage Read, Account Settings Read or
-   User Details Read), and note it for the bible-in-song tokens.
+   that one (as #60's table says: R2 Storage Read or User Details Read), and
+   note it for the bible-in-song tokens.
 6. **Store the token only as the canary environment secret:**
    `gh secret set CLOUDFLARE_API_TOKEN --env canary --repo Calvixio/deploy-canary`
    (it prompts). Not a repository secret, not anywhere else. Run R20
