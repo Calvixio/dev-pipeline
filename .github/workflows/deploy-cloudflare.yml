@@ -5,7 +5,7 @@ name: deploy-cloudflare
 #
 #   1. Refuse to run unless the token is set, the ref is the allowed one and
 #      the Worker config's account_id (if any) matches the account_id input.
-#   2. Optional preflight_command (with the token), then build.
+#   2. Optional preflight_command (no token), then build.
 #   3. Record the currently deployed version (the rollback target), deploy,
 #      read the new version back.
 #   4. Smoke test the deployed URL: smoke.mjs (smoke_paths) or the repo's own
@@ -15,8 +15,8 @@ name: deploy-cloudflare
 #      issue naming the environment (assign it to get a phone notification).
 #      On success: version ID and URL go to the job summary.
 #
-# Secrets: CLOUDFLARE_API_TOKEN reaches only the preflight, record, deploy,
-# read and rollback steps, through env, never on a command line. Secrets named
+# Secrets: CLOUDFLARE_API_TOKEN reaches only the record, deploy, read and
+# rollback steps, through env, never on a command line. Secrets named
 # in smoke_secret_names reach only the smoke step. No step uses set -x.
 # With `environment`, both can be secrets of that GitHub environment.
 #
@@ -98,11 +98,10 @@ on:
         default: "24"
       preflight_command:
         description: >-
-          Optional command run after npm ci and before the build, with
-          CLOUDFLARE_API_TOKEN and WRANGLER_ENV_FLAG set, e.g.
-          `node scripts/check-worker-secrets.mjs $WRANGLER_ENV_FLAG`. A failure stops the
-          run before anything is built or deployed. It gets the deploy token, so
-          use it for read-only checks only.
+          Optional repo check run after npm ci and before the build, with
+          WRANGLER_ENV_FLAG set, e.g. `node scripts/check-staging-target.mjs wrangler.jsonc`.
+          A failure stops the run before anything is built or deployed. It does NOT
+          get CLOUDFLARE_API_TOKEN, so it cannot call the Cloudflare API.
         type: string
         default: ""
       first_deploy:
@@ -353,14 +352,13 @@ jobs:
       - name: Install
         run: npm ci
 
-      # Optional repo check that needs Cloudflare, e.g. "every required Worker
-      # secret exists" (wrangler secret list returns names only). Runs before
-      # the build so a missing secret fails fast, with nothing deployed.
-      # This is repo code holding the deploy token: keep it to read-only checks.
+      # Optional repo check before the build, e.g. "--env staging still names a
+      # separate Worker and buckets". No CLOUDFLARE_API_TOKEN: the token reaches
+      # only the record, deploy, read and rollback steps (bible-in-song
+      # release-yml-design.md, section 5.2).
       - name: Preflight
         if: inputs.preflight_command != ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CMD: ${{ inputs.preflight_command }}
         run: bash -eo pipefail -c "$CMD"
 

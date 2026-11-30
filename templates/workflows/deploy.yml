@@ -54,7 +54,7 @@ jobs:
       #   playwright-report/
       #   test-results/**/*.png
       # smoke_artifact_retention_days: 7
-      # preflight_command: node scripts/check-worker-secrets.mjs   # read-only checks; gets the token
+      # preflight_command: node scripts/check-staging-target.mjs wrangler.jsonc   # runs before the build; no token
     # No secrets here: CLOUDFLARE_API_TOKEN comes from the environment above.
     # Never `secrets: inherit` (it hands over every repository secret).
     secrets: {}

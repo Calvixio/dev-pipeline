@@ -36,7 +36,7 @@ unchanged. Design: bible-in-song `docs/plans/release-yml-design.md`, section 3.
 | `smoke_artifact_paths` | `""` (smoke.mjs screenshots) | What to upload from the smoke test. Paths naming a trace, zip or video are refused. |
 | `smoke_artifact_retention_days` | `30` | 1–90. |
 | `issue_assignee` | `""` | Assign the failure issue (GitHub Mobile notifies on assignment). |
-| `preflight_command` | `""` | Runs after `npm ci`, before the build, **with the token**. For read-only checks such as "every Worker secret exists". |
+| `preflight_command` | `""` | A repo check after `npm ci`, before the build, **without** the token (e.g. `check-staging-target.mjs`). |
 | `previous_version_id` (output) | | The rollback target. |
 | `rollback_result` (output) | | `not attempted`, `not needed`, `verified`, `ROLLBACK UNVERIFIED`, `ROLLBACK FAILED`, or `impossible (no previous version recorded)`. |
 | `smoke_outcome` (output) | | `success`, `failure`, `cancelled` or `not run`. |
@@ -126,7 +126,9 @@ what to look at.
 14. **Cancel mid-smoke.** Cancel the run during a long `smoke_command`. Expect
     a rollback and an issue (or record that GitHub does not run them on
     cancel, and document it).
-15. **`preflight_command`** runs with the token before the build. Make it
+15. **`preflight_command`** runs before the build and **cannot** see the
+    token: a command that prints `${CLOUDFLARE_API_TOKEN:-unset}` prints
+    `unset`. Make it
     `exit 1`: nothing is built or deployed.
 16. **Old `pipeline_ref`.** `pipeline_ref: v1`: the run stops at "Move
     dev-pipeline scripts" before building.
