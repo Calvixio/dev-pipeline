@@ -98,7 +98,7 @@ These apply even to a caller that sets none of the new inputs:
 
 ### Canary checks before tagging
 
-Run from a throwaway private repo (for example `Calvixio/deploy-canary`) with
+Run from a throwaway private repo (for example `HelpOnTheWay-bit/deploy-canary`) with
 a hello-world Worker, its own environment `canary` (branches: `main`), a
 canary-only token, and a dummy smoke secret. The caller pins the release
 candidate's commit SHA for both `uses:` and `pipeline_ref`. Each check names
