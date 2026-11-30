@@ -79,7 +79,12 @@ on:
         default: v1
     secrets:
       CLOUDFLARE_API_TOKEN:
-        required: true
+        description: >-
+          Pass it here, or leave it out and store it as a secret of `environment`.
+          Not `required: true`, because an environment secret cannot be passed by
+          the caller, and the alternative (`secrets: inherit`) would hand this
+          workflow every repository secret. The first step fails if it is empty.
+        required: false
     outputs:
       version_id:
         description: The deployed Worker version ID.
@@ -126,13 +131,27 @@ jobs:
       WRANGLER_ENV: ${{ inputs.wrangler_env }}
       GH_ENVIRONMENT: ${{ inputs.environment }}
     steps:
+      # Before checkout, so nothing from the repo runs when the token is
+      # missing. Only "is it set" reaches this step, never the token itself.
+      - name: Require the Cloudflare token
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            if [ -n "$GH_ENVIRONMENT" ]; then
+              echo "::error::CLOUDFLARE_API_TOKEN is empty. Add it as a secret of the '$GH_ENVIRONMENT' environment (or pass it from the caller)."
+            else
+              echo "::error::CLOUDFLARE_API_TOKEN is empty. Pass it from the caller, or set the environment input and store it as that environment's secret."
+            fi
+            exit 1
+          fi
+
       - name: Check ref and inputs
         env:
           ALLOWED_REF: ${{ inputs.allowed_ref }}
           DEPLOYED_URL: ${{ inputs.deployed_url }}
-          ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          if [ -n "$ENVIRONMENT" ] && ! [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+          if [ -n "$GH_ENVIRONMENT" ] && ! [[ "$GH_ENVIRONMENT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
             echo "::error::environment may only contain letters, digits, ., - and _."
             exit 1
           fi
