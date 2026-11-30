@@ -43,6 +43,14 @@ on:
           Set exactly one of smoke_paths and smoke_command.
         type: string
         default: ""
+      smoke_secret_names:
+        description: >-
+          Up to 8 secret names, one per line (e.g. STAGING_SITE_PASSWORD), exported under
+          the same names to smoke_command only, and masked line by line. Normally secrets
+          of `environment`. Names starting CLOUDFLARE_, GITHUB_, RUNNER_, ACTIONS_ and a
+          few others are refused.
+        type: string
+        default: ""
       wrangler_env:
         description: Optional wrangler environment (e.g. staging). Empty for the top-level config.
         type: string
@@ -190,6 +198,52 @@ jobs:
           flag=""
           [ -n "$WRANGLER_ENV" ] && flag="--env $WRANGLER_ENV"
           echo "WRANGLER_ENV_FLAG=$flag" >> "$GITHUB_ENV"
+
+      # Expressions cannot loop, so the names become a fixed 8-slot JSON
+      # array that the smoke step indexes with secrets[...]. Unused slots
+      # hold a name no one defines, which reads as empty. Only the named
+      # secrets reach the smoke step; toJSON(secrets) would also hand it
+      # the Cloudflare token.
+      - name: Parse smoke_secret_names
+        id: smoke_names
+        env:
+          NAMES: ${{ inputs.smoke_secret_names }}
+          HAS_SMOKE_COMMAND: ${{ inputs.smoke_command != '' }}
+        run: |
+          max=8
+          unused=DEV_PIPELINE_UNUSED_SLOT
+          names=()
+          while IFS= read -r raw; do
+            name="${raw//[[:space:]]/}"
+            [ -z "$name" ] && continue
+            if ! [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+              echo "::error::smoke_secret_names: '$name' must be an upper-case secret name (A-Z, 0-9, _)."
+              exit 1
+            fi
+            case "$name" in
+              CLOUDFLARE_*|GITHUB_*|RUNNER_*|ACTIONS_*|NODE_*|NPM_*|LD_*|PATH|HOME|BASE_URL|CI|SHELL|USER|TMPDIR|"$unused")
+                echo "::error::smoke_secret_names: '$name' is reserved and cannot be handed to the smoke test."
+                exit 1 ;;
+            esac
+            for seen in "${names[@]}"; do
+              if [ "$seen" = "$name" ]; then
+                echo "::error::smoke_secret_names: '$name' is listed twice."
+                exit 1
+              fi
+            done
+            names+=("$name")
+          done <<< "$NAMES"
+          if [ "${#names[@]}" -gt "$max" ]; then
+            echo "::error::smoke_secret_names: at most $max names."
+            exit 1
+          fi
+          if [ "${#names[@]}" -gt 0 ] && [ "$HAS_SMOKE_COMMAND" != "true" ]; then
+            echo "::error::smoke_secret_names needs smoke_command; smoke.mjs takes no secrets."
+            exit 1
+          fi
+          while [ "${#names[@]}" -lt "$max" ]; do names+=("$unused"); done
+          json=$(printf '"%s",' "${names[@]}")
+          echo "json=[${json%,}]" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -351,11 +405,45 @@ jobs:
       - name: Smoke test the deployed URL
         id: smoke
         # No CLOUDFLARE_API_TOKEN here: this step runs the repo's own code.
+        # Only the secrets named in smoke_secret_names (slots 1-8) reach it.
         env:
           URL: ${{ inputs.deployed_url }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
           SMOKE_COMMAND: ${{ inputs.smoke_command }}
+          SMOKE_SECRET_NAME_1: ${{ fromJSON(steps.smoke_names.outputs.json)[0] }}
+          SMOKE_SECRET_VALUE_1: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[0]] }}
+          SMOKE_SECRET_NAME_2: ${{ fromJSON(steps.smoke_names.outputs.json)[1] }}
+          SMOKE_SECRET_VALUE_2: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[1]] }}
+          SMOKE_SECRET_NAME_3: ${{ fromJSON(steps.smoke_names.outputs.json)[2] }}
+          SMOKE_SECRET_VALUE_3: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[2]] }}
+          SMOKE_SECRET_NAME_4: ${{ fromJSON(steps.smoke_names.outputs.json)[3] }}
+          SMOKE_SECRET_VALUE_4: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[3]] }}
+          SMOKE_SECRET_NAME_5: ${{ fromJSON(steps.smoke_names.outputs.json)[4] }}
+          SMOKE_SECRET_VALUE_5: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[4]] }}
+          SMOKE_SECRET_NAME_6: ${{ fromJSON(steps.smoke_names.outputs.json)[5] }}
+          SMOKE_SECRET_VALUE_6: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[5]] }}
+          SMOKE_SECRET_NAME_7: ${{ fromJSON(steps.smoke_names.outputs.json)[6] }}
+          SMOKE_SECRET_VALUE_7: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[6]] }}
+          SMOKE_SECRET_NAME_8: ${{ fromJSON(steps.smoke_names.outputs.json)[7] }}
+          SMOKE_SECRET_VALUE_8: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[7]] }}
         run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            name_var="SMOKE_SECRET_NAME_$i"
+            value_var="SMOKE_SECRET_VALUE_$i"
+            name="${!name_var}"
+            value="${!value_var}"
+            unset "$name_var" "$value_var"
+            [ "$name" = "DEV_PIPELINE_UNUSED_SLOT" ] && continue
+            if [ -z "$value" ]; then
+              echo "::error::Secret $name is empty or not visible to this job. Add it as a secret of the '${GH_ENVIRONMENT:-<environment input>}' environment."
+              exit 1
+            fi
+            # Mask every line, so a multi-line value is hidden piece by piece.
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then echo "::add-mask::$line"; fi
+            done <<< "$value"
+            export "$name=$value"
+          done
           if [ -n "$SMOKE_COMMAND" ]; then
             BASE_URL="${URL%/}" bash -eo pipefail -c "$SMOKE_COMMAND"
           else
