@@ -118,6 +118,8 @@ New inputs, all optional. Left unset, each behaves as in v1.0.3:
 `environment`, `smoke_command` (with `BASE_URL` set; exactly one of
 `smoke_paths` and `smoke_command`), `smoke_secret_names`,
 `smoke_artifact_paths`, `smoke_artifact_retention_days`, `issue_assignee`,
+`first_deploy` (only for a Worker's first deploy; without it the job will not
+deploy when it cannot read the live version),
 `preflight_command`. New outputs: `previous_version_id`, `rollback_result`,
 `smoke_outcome`.
 
