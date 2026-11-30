@@ -189,6 +189,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account_id }}
       WRANGLER_ENV: ${{ inputs.wrangler_env }}
       GH_ENVIRONMENT: ${{ inputs.environment }}
+      # Fallback for the smoke step's secret slots. If "Parse smoke_secret_names"
+      # never ran (an earlier step failed), its output is empty and fromJSON('')
+      # is a template error that marks the smoke step failed. All slots unused.
+      SMOKE_SLOTS_UNUSED: '["DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT","DEV_PIPELINE_UNUSED_SLOT"]'
     steps:
       # Before checkout, so nothing from the repo runs when the token is
       # missing. Only "is it set" reaches this step, never the token itself.
@@ -492,22 +496,22 @@ jobs:
           URL: ${{ inputs.deployed_url }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
           SMOKE_COMMAND: ${{ inputs.smoke_command }}
-          SMOKE_SECRET_NAME_1: ${{ fromJSON(steps.smoke_names.outputs.json)[0] }}
-          SMOKE_SECRET_VALUE_1: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[0]] }}
-          SMOKE_SECRET_NAME_2: ${{ fromJSON(steps.smoke_names.outputs.json)[1] }}
-          SMOKE_SECRET_VALUE_2: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[1]] }}
-          SMOKE_SECRET_NAME_3: ${{ fromJSON(steps.smoke_names.outputs.json)[2] }}
-          SMOKE_SECRET_VALUE_3: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[2]] }}
-          SMOKE_SECRET_NAME_4: ${{ fromJSON(steps.smoke_names.outputs.json)[3] }}
-          SMOKE_SECRET_VALUE_4: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[3]] }}
-          SMOKE_SECRET_NAME_5: ${{ fromJSON(steps.smoke_names.outputs.json)[4] }}
-          SMOKE_SECRET_VALUE_5: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[4]] }}
-          SMOKE_SECRET_NAME_6: ${{ fromJSON(steps.smoke_names.outputs.json)[5] }}
-          SMOKE_SECRET_VALUE_6: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[5]] }}
-          SMOKE_SECRET_NAME_7: ${{ fromJSON(steps.smoke_names.outputs.json)[6] }}
-          SMOKE_SECRET_VALUE_7: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[6]] }}
-          SMOKE_SECRET_NAME_8: ${{ fromJSON(steps.smoke_names.outputs.json)[7] }}
-          SMOKE_SECRET_VALUE_8: ${{ secrets[fromJSON(steps.smoke_names.outputs.json)[7]] }}
+          SMOKE_SECRET_NAME_1: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[0] }}
+          SMOKE_SECRET_VALUE_1: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[0]] }}
+          SMOKE_SECRET_NAME_2: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[1] }}
+          SMOKE_SECRET_VALUE_2: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[1]] }}
+          SMOKE_SECRET_NAME_3: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[2] }}
+          SMOKE_SECRET_VALUE_3: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[2]] }}
+          SMOKE_SECRET_NAME_4: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[3] }}
+          SMOKE_SECRET_VALUE_4: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[3]] }}
+          SMOKE_SECRET_NAME_5: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[4] }}
+          SMOKE_SECRET_VALUE_5: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[4]] }}
+          SMOKE_SECRET_NAME_6: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[5] }}
+          SMOKE_SECRET_VALUE_6: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[5]] }}
+          SMOKE_SECRET_NAME_7: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[6] }}
+          SMOKE_SECRET_VALUE_7: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[6]] }}
+          SMOKE_SECRET_NAME_8: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[7] }}
+          SMOKE_SECRET_VALUE_8: ${{ secrets[fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[7]] }}
         run: |
           for i in 1 2 3 4 5 6 7 8; do
             name_var="SMOKE_SECRET_NAME_$i"
