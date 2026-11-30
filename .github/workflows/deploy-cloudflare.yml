@@ -89,7 +89,7 @@ jobs:
       contents: read
       issues: write
     outputs:
-      version_id: ${{ steps.deploy.outputs.version_id }}
+      version_id: ${{ steps.deployed.outputs.version_id }}
     env:
       WRANGLER_SEND_METRICS: "false"
       NEXT_TELEMETRY_DISABLED: "1"
@@ -134,7 +134,16 @@ jobs:
           sparse-checkout: scripts
           persist-credentials: false
       - name: Move dev-pipeline scripts out of the workspace
-        run: mv .dev-pipeline "$RUNNER_TEMP/dev-pipeline"
+        env:
+          PIPELINE_REF: ${{ inputs.pipeline_ref }}
+        run: |
+          mv .dev-pipeline "$RUNNER_TEMP/dev-pipeline"
+          # The rollback depends on this script. Fail now, before anything is
+          # built or deployed, if pipeline_ref points at a release without it.
+          if [ ! -f "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" ]; then
+            echo "::error::pipeline_ref '$PIPELINE_REF' has no scripts/deployed-version.mjs. Set pipeline_ref equal to the @ref in your uses: line."
+            exit 1
+          fi
 
       # Belt and braces: CLOUDFLARE_ACCOUNT_ID already overrides, but a config
       # pinned to a different account means someone pointed this at the
@@ -185,36 +194,35 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          prev=""
           # shellcheck disable=SC2086
           if npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/before.json" 2> "$RUNNER_TEMP/before.err"; then
-            prev=$(node -e '
-              const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-              const v = (d.versions || []).sort((a, b) => b.percentage - a.percentage)[0];
-              process.stdout.write(v ? v.version_id : "");
-            ' "$RUNNER_TEMP/before.json")
+            prev=$(node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/before.json") || prev=""
           else
-            prev=""
             echo "Could not read current deployment (first deploy?):"
             cat "$RUNNER_TEMP/before.err"
           fi
           echo "version_id=$prev" >> "$GITHUB_OUTPUT"
           echo "Rollback target: ${prev:-none}"
 
+      # Deploy and "Read deployed version" are separate steps on purpose. In
+      # v1.0.3 they were one step, so a deploy that went live but whose status
+      # read failed counted as a failed deploy and was never rolled back.
       - name: Deploy
         id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CMD: ${{ inputs.deploy_command }}
+        run: bash -eo pipefail -c "$CMD"
+
+      - name: Read deployed version
+        id: deployed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          bash -eo pipefail -c "$CMD"
           # shellcheck disable=SC2086
           npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/after.json"
-          version=$(node -e '
-            const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-            const v = (d.versions || []).sort((a, b) => b.percentage - a.percentage)[0];
-            process.stdout.write(v ? v.version_id : "");
-          ' "$RUNNER_TEMP/after.json")
-          if [ -z "$version" ]; then
+          if ! version=$(node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/after.json"); then
             echo "::error::Deploy finished but no deployed version ID could be read."
             exit 1
           fi
@@ -252,9 +260,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # Runs whenever the Deploy step started (success, failure or cancelled),
+      # because any of those may have put the new version live: a deploy
+      # command can fail after uploading, and a cancelled run may have
+      # deployed without being smoke tested.
       - name: Roll back
         id: rollback
-        if: failure() && steps.deploy.outcome == 'success'
+        if: >-
+          (failure() || cancelled())
+          && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure' || steps.deploy.outcome == 'cancelled')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PREV: ${{ steps.previous.outputs.version_id }}
@@ -262,26 +276,35 @@ jobs:
         run: |
           if [ -z "$PREV" ]; then
             echo "result=impossible (no previous version recorded)" >> "$GITHUB_OUTPUT"
-            echo "::error::Smoke failed and there is no previous version to roll back to."
+            echo "::error::The deploy may be live and there is no previous version to roll back to."
             exit 1
           fi
+          # If the deploy never went live, the previous version is still
+          # serving and there is nothing to roll back.
           # shellcheck disable=SC2086
-          if npx --no-install wrangler rollback "$PREV" --message "Smoke test failed for ${SHA:0:7}" --yes $WRANGLER_ENV_FLAG; then
+          if npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/pre-rollback.json" \
+            && node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/pre-rollback.json" --expect "$PREV"; then
+            echo "result=not needed ($PREV still live)" >> "$GITHUB_OUTPUT"
+            echo "Previous version $PREV is still serving 100%; nothing to roll back."
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          if npx --no-install wrangler rollback "$PREV" --message "Deploy failed for ${SHA:0:7}" --yes $WRANGLER_ENV_FLAG; then
             echo "result=rolled back to $PREV" >> "$GITHUB_OUTPUT"
             echo "Rolled back to $PREV."
           else
             echo "result=ROLLBACK FAILED (target $PREV)" >> "$GITHUB_OUTPUT"
-            echo "::error::Rollback to $PREV failed. Production is running the failing version."
+            echo "::error::Rollback to $PREV failed. The failing version may still be live."
             exit 1
           fi
 
       - name: Open an issue
-        if: failure()
+        if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           URL: ${{ inputs.deployed_url }}
-          NEW_VERSION: ${{ steps.deploy.outputs.version_id }}
+          NEW_VERSION: ${{ steps.deployed.outputs.version_id }}
           PREV: ${{ steps.previous.outputs.version_id }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
@@ -294,7 +317,7 @@ jobs:
             echo "- Deploy step: $DEPLOY_OUTCOME"
             echo "- Smoke test: ${SMOKE_OUTCOME:-not run}"
             echo "- New version: ${NEW_VERSION:-none}"
-            echo "- Rollback: ${ROLLBACK_RESULT:-not attempted (deploy did not complete)}"
+            echo "- Rollback: ${ROLLBACK_RESULT:-not attempted (deploy step not reached)}"
             echo "- Previous version: ${PREV:-none recorded}"
             echo
             echo "Run, logs and screenshots: $run_url"
@@ -307,7 +330,7 @@ jobs:
         if: success()
         env:
           URL: ${{ inputs.deployed_url }}
-          VERSION: ${{ steps.deploy.outputs.version_id }}
+          VERSION: ${{ steps.deployed.outputs.version_id }}
           PREV: ${{ steps.previous.outputs.version_id }}
         run: |
           {
