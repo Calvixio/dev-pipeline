@@ -76,6 +76,15 @@ on:
       version_id:
         description: The deployed Worker version ID.
         value: ${{ jobs.deploy.outputs.version_id }}
+      previous_version_id:
+        description: The version that was live before this deploy (the rollback target). Empty on a first deploy or if it could not be read.
+        value: ${{ jobs.deploy.outputs.previous_version_id }}
+      rollback_result:
+        description: "not attempted | not needed | verified | ROLLBACK UNVERIFIED | ROLLBACK FAILED | impossible (no previous version recorded)"
+        value: ${{ jobs.deploy.outputs.rollback_result }}
+      smoke_outcome:
+        description: "success | failure | cancelled | not run"
+        value: ${{ jobs.deploy.outputs.smoke_outcome }}
 
 permissions:
   contents: read
@@ -90,6 +99,10 @@ jobs:
       issues: write
     outputs:
       version_id: ${{ steps.deployed.outputs.version_id }}
+      previous_version_id: ${{ steps.previous.outputs.version_id }}
+      rollback_result: ${{ steps.rollback.outputs.result || 'not attempted' }}
+      # A step that never ran has an empty outcome; skipped means the same here.
+      smoke_outcome: ${{ (steps.smoke.outcome == '' || steps.smoke.outcome == 'skipped') && 'not run' || steps.smoke.outcome }}
     env:
       WRANGLER_SEND_METRICS: "false"
       NEXT_TELEMETRY_DISABLED: "1"
