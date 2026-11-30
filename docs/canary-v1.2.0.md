@@ -236,8 +236,11 @@ jobs:
             || '' }}
       smoke_artifact_retention_days: ${{ inputs.scenario == 'artifacts' && 7 || 30 }}
       issue_assignee: ${{ inputs.assignee != 'none' && inputs.assignee || '' }}
-    # No `secrets:` section: CLOUDFLARE_API_TOKEN and CANARY_* come from the
-    # canary environment. An empty `secrets: {}` is rejected by actionlint.
+    # The token exists only in the canary environment, but the caller must
+    # still pass it by name. GitHub resolves it inside the deploy job's
+    # environment ("Reuse workflows" docs). Unpassed, it would be empty.
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 ```
 
 `ghost` is GitHub's placeholder account for deleted users. It cannot be
@@ -269,7 +272,10 @@ jobs:
       account_id: 6fb72478c48ec16f3a1fd9a02981ad07
       deployed_url: https://dp-canary-v120.gentle-wave-3aa8.workers.dev
       smoke_command: node canary-smoke.mjs good
-    # No `secrets:` section: this caller passes nothing.
+    # Passes the token by name like canary.yml, but names no environment. The
+    # secret exists only in environment canary, so it must resolve empty here.
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 ```
 
 ### Runs, in order, and what to look at
@@ -283,7 +289,7 @@ that is serving.
 |---|---|---|---|
 | R1 | `canary`: good, main, **first_deploy ✓** | 1, 15 (no token) | Job page shows environment `canary` with the URL. Preflight log prints `token: unset`. Record warns "no rollback target". Smoke passes. Live = R1. |
 | R2 | `canary`: good, main | 1, 4 | Summary shows new and previous version (R1's). Outputs: `previous_version_id` set, `rollback_result` `not attempted`, `smoke_outcome` `success`. Exactly **one** new `canary` Deployment for the run. Live = R2. |
-| R3 | `canary`: mask | 5 | The smoke log shows `CANARY_DUMMY=***`, and every line of `CANARY_DUMMY_MULTI` as `***`. Download the log and search for the first characters of each value in your own window. There must be no match. This also proves `secrets[...]` reads an **undeclared** environment secret. If R3 fails with "empty or not visible", item 4 needs a new design: stop and report. |
+| R3 | `canary`: mask | 5 | **Expected to fail as written; skip R3 and R4 until item 4 is redesigned.** GitHub's docs say an environment secret reaches a reusable workflow only if the caller passes it, and `smoke_secret_names` reads names the caller never passes. The smoke log shows `CANARY_DUMMY=***`, and every line of `CANARY_DUMMY_MULTI` as `***`. Download the log and search for the first characters of each value in your own window. There must be no match. This also proves `secrets[...]` reads an **undeclared** environment secret. If R3 fails with "empty or not visible", item 4 needs a new design: stop and report. |
 | R4 | `canary`: mask-missing | 5 | Fails "Secret CANARY_NOT_SET is empty or not visible". Rollback runs, `verified`. Live = R3's version. |
 | R5 | `canary`: smoke-fail, assignee HelpOnTheWay-bit | 6 | `smoke_outcome` `failure`, rollback `verified`, run red. Issue titled `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary <sha7>`, labels `deploy-failed` and `canary` (created on first use), assigned, and your phone notifies. Live = R3's version. |
 | R6 | `canary`: worker-500, assignee HelpOnTheWay-bit | 6 | Same as R5, with a real HTTP 500 caught by the smoke test. Live is back to R3's version, not `broken on purpose`. `npx wrangler deployments status` lists R3's version at 100%. |
@@ -300,7 +306,7 @@ that is serving.
 | R17 | `canary`: preflight-fail | 15 | Preflight prints `token: unset` and fails. Install ran, but Build, Record and Deploy are skipped. Live unchanged. |
 | R18 | `canary`: good, **old_pipeline_ref ✓** | 16 | Red at "Move dev-pipeline scripts…" with "has no scripts/deployed-version.mjs". Nothing built. |
 | R19 | `canary`: good, **nofirst**, first_deploy ✗ | 17 | Red at "Record currently deployed version" with "Not deploying". Deploy skipped. `npx wrangler deployments list --name dp-canary-v120-nofirst` finds no Worker. Issue with deploy step `skipped`. |
-| R20 | `canary-noenv` | 2, 3 | Job page shows **no** environment, and no Deployment is created. Red at "Require the Cloudflare token" (the first step, before checkout). This proves an empty `environment` means no environment, because the token exists only in `canary`. Issue title `Deploy failed: HelpOnTheWay-bit/deploy-canary <sha7>` (no environment in the title), labelled `deploy-failed` only: a caller that sets no new inputs. |
+| R20 | `canary-noenv` | 2, 3 | This caller passes `CLOUDFLARE_API_TOKEN` by name but sets **no** environment. Job page shows **no** environment, and no Deployment is created. Red at "Require the Cloudflare token" (the first step, before checkout): the secret exists only in `canary`, so without that environment it resolves empty. This proves an empty `environment` means no environment. Issue title `Deploy failed: HelpOnTheWay-bit/deploy-canary <sha7>` (no environment in the title), labelled `deploy-failed` only: a caller that sets no new inputs. |
 
 **Check 10 (rollback cannot verify)** has no safe live trigger. Making a
 verified rollback fail would need something other than the workflow to change
@@ -319,8 +325,17 @@ read), `ROLLBACK FAILED`, `not needed` and `impossible` results. If
 `deploy-cloudflare.yml` changes, run the test again.
 
 If any run behaves differently from its row: stop, fix on `release/v1.2.0`,
-and repeat from R1 with the new SHA (Dan pushes, then reruns section 2,
-step 2).
+and repeat from R1 with the new SHA. Dan pushes, then runs "Re-running
+after a fix" in section 2.
+
+**Run log.** R1 (run 46527849503, 2026-11-30) failed before checkout:
+
+- The token was empty because the caller passed no secrets. Fixed by
+  passing it by name (dev-pipeline `68930ee`, plus this plan's callers).
+- A template error in the skipped smoke step falsely reported "Smoke test:
+  failure". Fixed in `c9e5f8d`.
+
+Nothing was deployed.
 
 ---
 
@@ -396,6 +411,26 @@ gh secret list --repo HelpOnTheWay-bit/deploy-canary
 # 9. First dispatch: R1 (good, main Worker, first deploy)
 gh workflow run canary.yml --repo HelpOnTheWay-bit/deploy-canary --ref main -f scenario=good -f worker=main -f first_deploy=true -f assignee=none -f old_pipeline_ref=false
 gh run list --repo HelpOnTheWay-bit/deploy-canary --workflow canary.yml --limit 1
+gh run watch --repo HelpOnTheWay-bit/deploy-canary
+```
+
+### Re-running after a fix (PowerShell)
+
+The canary workflows then hold the previous candidate's SHA, not the
+placeholder. Replace old with new:
+
+```powershell
+Set-Location C:\Users\Lily\Documents\GitHub\dev-pipeline-v120
+git push origin release/v1.2.0
+$sha = (git ls-remote https://github.com/Calvixio/dev-pipeline refs/heads/release/v1.2.0).Split("`t")[0]
+if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Not a commit SHA: '$sha'" }
+Set-Location C:\Users\Lily\Documents\GitHub\deploy-canary
+$old = (Select-String -Path .github\workflows\canary.yml -Pattern 'deploy-cloudflare\.yml@([0-9a-f]{40})').Matches[0].Groups[1].Value
+Get-ChildItem .github\workflows\*.yml | ForEach-Object { (Get-Content -Raw $_.FullName).Replace($old, $sha) | Set-Content -NoNewline -Encoding utf8NoBOM $_.FullName }
+if (Select-String -Path .github\workflows\*.yml -Pattern $old -SimpleMatch -Quiet) { throw 'Old SHA still present' }
+git commit -am "Call dev-pipeline v1.2.0 candidate $sha"
+git push
+gh workflow run canary.yml --repo HelpOnTheWay-bit/deploy-canary --ref main -f scenario=good -f worker=main -f first_deploy=true -f assignee=none -f old_pipeline_ref=false
 gh run watch --repo HelpOnTheWay-bit/deploy-canary
 ```
 

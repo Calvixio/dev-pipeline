@@ -104,12 +104,13 @@ canary-only token, and a dummy smoke secret. The caller pins the release
 candidate's commit SHA for both `uses:` and `pipeline_ref`. Each check names
 what to look at.
 
-1. **Environment secret with no `secrets:` section** (items 1, 2). Token only in the
+1. **Environment secret passed by name** (items 1, 2). Token only in the
    `canary` environment. The run deploys, and the job page shows environment
    `canary` with the Worker URL.
 2. **Empty environment name means no environment** (item 12). A second
-   caller with no `environment` and no secrets. The token exists only as the
-   `canary` environment secret, so it must be invisible here. The job shows
+   caller with no `environment` that still passes `CLOUDFLARE_API_TOKEN` by
+   name. The token exists only as the `canary` environment secret, so it
+   must resolve empty here. The job shows
    no environment, and no Deployment is created.
 3. **Missing token** (item 2). That same run fails at "Require the Cloudflare
    token" before checkout, and an issue is opened with the deploy step
