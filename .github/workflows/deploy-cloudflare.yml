@@ -273,7 +273,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PREV: ${{ steps.previous.outputs.version_id }}
           SHA: ${{ github.sha }}
+        # result is one of: not needed | verified | ROLLBACK UNVERIFIED |
+        # ROLLBACK FAILED | impossible (no previous version recorded)
         run: |
+          live_is_prev() {
+            # shellcheck disable=SC2086
+            npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/live.json" \
+              && node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/live.json" --expect "$PREV"
+          }
           if [ -z "$PREV" ]; then
             echo "result=impossible (no previous version recorded)" >> "$GITHUB_OUTPUT"
             echo "::error::The deploy may be live and there is no previous version to roll back to."
@@ -281,22 +288,30 @@ jobs:
           fi
           # If the deploy never went live, the previous version is still
           # serving and there is nothing to roll back.
-          # shellcheck disable=SC2086
-          if npx --no-install wrangler deployments status --json $WRANGLER_ENV_FLAG > "$RUNNER_TEMP/pre-rollback.json" \
-            && node "$RUNNER_TEMP/dev-pipeline/scripts/deployed-version.mjs" "$RUNNER_TEMP/pre-rollback.json" --expect "$PREV"; then
-            echo "result=not needed ($PREV still live)" >> "$GITHUB_OUTPUT"
+          if live_is_prev; then
+            echo "result=not needed" >> "$GITHUB_OUTPUT"
             echo "Previous version $PREV is still serving 100%; nothing to roll back."
             exit 0
           fi
           # shellcheck disable=SC2086
-          if npx --no-install wrangler rollback "$PREV" --message "Deploy failed for ${SHA:0:7}" --yes $WRANGLER_ENV_FLAG; then
-            echo "result=rolled back to $PREV" >> "$GITHUB_OUTPUT"
-            echo "Rolled back to $PREV."
-          else
-            echo "result=ROLLBACK FAILED (target $PREV)" >> "$GITHUB_OUTPUT"
+          if ! npx --no-install wrangler rollback "$PREV" --message "Deploy failed for ${SHA:0:7}" --yes $WRANGLER_ENV_FLAG; then
+            echo "result=ROLLBACK FAILED" >> "$GITHUB_OUTPUT"
             echo "::error::Rollback to $PREV failed. The failing version may still be live."
             exit 1
           fi
+          # wrangler's exit code is not proof: Cloudflare changes are not
+          # instant. Read the live version back, up to 3 times over 30 s.
+          for attempt in 1 2 3; do
+            sleep 10
+            if live_is_prev; then
+              echo "result=verified" >> "$GITHUB_OUTPUT"
+              echo "Rolled back to $PREV and verified it is serving 100% (attempt $attempt)."
+              exit 0
+            fi
+          done
+          echo "result=ROLLBACK UNVERIFIED" >> "$GITHUB_OUTPUT"
+          echo "::error::wrangler rollback to $PREV exited 0, but $PREV was not serving 100% after 30 s. Check by hand: npx wrangler deployments status $WRANGLER_ENV_FLAG"
+          exit 1
 
       - name: Open an issue
         if: failure() || cancelled()
