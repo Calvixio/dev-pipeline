@@ -63,6 +63,12 @@ on:
         description: Days to keep the smoke artifact (1-90).
         type: number
         default: 30
+      issue_assignee:
+        description: >-
+          Optional GitHub login to assign the failure issue to. Assignment is what
+          makes GitHub Mobile notify; a new issue alone notifies only watchers.
+        type: string
+        default: ""
       wrangler_env:
         description: Optional wrangler environment (e.g. staging). Empty for the top-level config.
         type: string
@@ -184,7 +190,12 @@ jobs:
           HAS_SMOKE_COMMAND: ${{ inputs.smoke_command != '' }}
           RETENTION: ${{ inputs.smoke_artifact_retention_days }}
           ARTIFACT_PATHS: ${{ inputs.smoke_artifact_paths }}
+          ASSIGNEE: ${{ inputs.issue_assignee }}
         run: |
+          if [ -n "$ASSIGNEE" ] && ! [[ "$ASSIGNEE" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; then
+            echo "::error::issue_assignee must be a GitHub login."
+            exit 1
+          fi
           if ! [[ "$RETENTION" =~ ^[0-9]+$ ]] || [ "$RETENTION" -lt 1 ] || [ "$RETENTION" -gt 90 ]; then
             echo "::error::smoke_artifact_retention_days must be a whole number from 1 to 90."
             exit 1
@@ -548,22 +559,60 @@ jobs:
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           ROLLBACK_RESULT: ${{ steps.rollback.outputs.result }}
+          ASSIGNEE: ${{ inputs.issue_assignee }}
         run: |
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # The environment the issue names: the GitHub environment, else the
+          # wrangler one. With neither set, the title stays as in v1.0.3.
+          target="${GH_ENVIRONMENT:-$WRANGLER_ENV}"
+          title="Deploy failed: $GITHUB_REPOSITORY ${SHA:0:7}"
+          [ -n "$target" ] && title="Deploy failed ($target): $GITHUB_REPOSITORY ${SHA:0:7}"
+          case "$ROLLBACK_RESULT" in
+            "ROLLBACK FAILED"|"ROLLBACK UNVERIFIED") title="ROLLBACK FAILED: $title" ;;
+          esac
           {
-            echo "Deploy of \`$SHA\` to $URL failed."
+            echo "Deploy of \`$SHA\` to $URL (${target:-top-level}) failed."
             echo
-            echo "- Deploy step: $DEPLOY_OUTCOME"
+            echo "- Deploy step: ${DEPLOY_OUTCOME:-not reached}"
             echo "- Smoke test: ${SMOKE_OUTCOME:-not run}"
-            echo "- New version: ${NEW_VERSION:-none}"
+            echo "- New version: ${NEW_VERSION:-none read}"
             echo "- Rollback: ${ROLLBACK_RESULT:-not attempted (deploy step not reached)}"
             echo "- Previous version: ${PREV:-none recorded}"
+            if [ "$ROLLBACK_RESULT" = "impossible (no previous version recorded)" ]; then
+              echo
+              echo "**No previous version to roll back to.** The failing version may be live."
+            fi
+            if [ -n "$PREV" ]; then
+              echo
+              echo "Roll back by hand: \`npx wrangler rollback $PREV $WRANGLER_ENV_FLAG\`"
+            fi
             echo
-            echo "Run, logs and screenshots: $run_url"
+            echo "Run, logs and smoke artifacts: $run_url"
           } > "$RUNNER_TEMP/issue.md"
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "Deploy failed: $GITHUB_REPOSITORY ${SHA:0:7}" \
-            --body-file "$RUNNER_TEMP/issue.md"
+
+          labels=(deploy-failed)
+          [ -n "$target" ] && labels+=("$target")
+          if ! existing=$(gh label list --repo "$GITHUB_REPOSITORY" --limit 500 --json name --jq '.[].name'); then
+            echo "::warning::Could not list labels; trying to create them."
+            existing=""
+          fi
+          for l in "${labels[@]}"; do
+            if ! grep -qxF "$l" <<< "$existing"; then
+              gh label create "$l" --repo "$GITHUB_REPOSITORY" --color B60205 \
+                || echo "::warning::Could not create label '$l'; the issue may be opened without it."
+            fi
+          done
+
+          args=(--repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md")
+          for l in "${labels[@]}"; do args+=(--label "$l"); done
+          [ -n "$ASSIGNEE" ] && args+=(--assignee "$ASSIGNEE")
+          if gh issue create "${args[@]}"; then exit 0; fi
+          # A bad label or assignee must not cost the alert itself.
+          echo "::warning::Opening the issue with labels/assignee failed; retrying without them."
+          if ! gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md"; then
+            echo "::error::Could not open the failure issue. Read this run's log: $run_url"
+            exit 1
+          fi
 
       - name: Summary
         if: success()
