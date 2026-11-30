@@ -145,8 +145,20 @@ jobs:
           echo "Starting: supabase start ${args[*]}"
           cat > "$RUNNER_TEMP/supabase-start.sh" <<'EOF'
           set -uo pipefail
-          supabase start "$@"
-          rc=$?
+          # One retry: a first start sometimes fails on a transient image
+          # pull or health check. Stop clears the half-started containers
+          # first. A second failure is reported as the result.
+          rc=0
+          for attempt in 1 2; do
+            echo "== supabase start, attempt $attempt of 2 ($(date -u +%H:%M:%S) UTC)"
+            supabase start "$@" && { rc=0; break; }
+            rc=$?
+            if [ "$attempt" = 1 ]; then
+              echo "== supabase start failed (exit $rc); stopping and retrying once"
+              supabase stop --no-backup || echo "== supabase stop failed (exit $?); retrying the start anyway"
+              sleep 5
+            fi
+          done
           # The wait step runs in another shell, so the exit code goes to a
           # file, renamed into place so it is never read half-written.
           echo "$rc" > "$RUNNER_TEMP/supabase-start.rc.tmp"
@@ -185,8 +197,11 @@ jobs:
           echo "::endgroup::"
           rc=$(cat "$rc_file")
           if [ "$rc" != 0 ]; then
-            echo "::error::supabase start failed (exit $rc). Its log is in the group above."
+            echo "::error::supabase start failed twice (last exit $rc). Its log is in the group above."
             exit 1
+          fi
+          if grep -q "attempt 2 of 2" "$RUNNER_TEMP/supabase-start.log"; then
+            echo "::warning::supabase start failed once and passed on the retry. See the group above for the first failure."
           fi
           supabase db reset
           # Local dev keys only (well-known, throwaway). Masked anyway.
