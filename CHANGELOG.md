@@ -48,8 +48,9 @@ With `smoke_command`, the repo's own Playwright gets its browsers, cached on
 ### Changed
 
 - **`CLOUDFLARE_API_TOKEN` is `required: false`.** Pass it, or store it as a
-  secret of `environment` and pass `secrets: {}`. The first step fails clearly
-  when it is empty.
+  secret of `environment` and leave the caller's `secrets:` section out (an
+  empty `secrets: {}` fails actionlint). The first step fails clearly when
+  the token is empty.
 - **Failure issue:** title `Deploy failed (<env>): <repo> <sha7>`, where `<env>`
   is `environment`, else `wrangler_env`. With neither set, the v1.0.3 title is
   kept. It gets the prefix `ROLLBACK FAILED:` when the rollback failed or was
@@ -82,7 +83,7 @@ These apply even to a caller that sets none of the new inputs:
   `pipeline_ref` default is still `v1`, which does not have it.
 - To use an environment: create it (deployment branches: `main` only), move
   `CLOUDFLARE_API_TOKEN` (and any smoke secrets) into it, set
-  `environment:`, and pass `secrets: {}`. Never `secrets: inherit`.
+  `environment:`, and leave the `secrets:` section out (an empty `secrets: {}` fails actionlint). Never `secrets: inherit`.
 - Public build values for `build_env` must be **repository** variables, not
   environment variables.
 - The very first deploy of a new Worker needs `first_deploy: true` for that
@@ -97,15 +98,17 @@ canary-only token, and a dummy smoke secret. The caller pins the release
 candidate's commit SHA for both `uses:` and `pipeline_ref`. Each check names
 what to look at.
 
-1. **Environment secret with `secrets: {}`** (items 1, 2). Token only in the
+1. **Environment secret with no `secrets:` section** (items 1, 2). Token only in the
    `canary` environment. The run deploys, and the job page shows environment
    `canary` with the Worker URL.
 2. **Empty environment name means no environment** (item 12). A second
-   caller with no `environment` and the token passed as a repository secret
-   deploys. The job shows no environment, and no Deployment is created.
-3. **Missing token** (item 2). Remove the environment secret. The run fails
-   at "Require the Cloudflare token" before checkout, and an issue is opened
-   with the deploy step "not reached".
+   caller with no `environment` and no secrets. The token exists only as the
+   `canary` environment secret, so it must be invisible here. The job shows
+   no environment, and no Deployment is created.
+3. **Missing token** (item 2). That same run fails at "Require the Cloudflare
+   token" before checkout, and an issue is opened with the deploy step
+   `skipped`. No secret is removed and re-entered, and no repository secret
+   is created. See `docs/canary-v1.2.0.md`, run R20.
 4. **Good deploy** (item 5). Smoke passes, the summary shows the new and
    previous version, `previous_version_id` is set, `rollback_result` is
    `not attempted`, and one Deployment is created.

@@ -109,7 +109,7 @@ What a caller sets up:
 | What | Where | Notes |
 | --- | --- | --- |
 | `environment: <name>` | `with:` | The deploy job runs in that GitHub environment. Limit its deployment branches to `main`. |
-| `CLOUDFLARE_API_TOKEN` | secret of that environment | No longer `required`. The caller passes `secrets: {}`. Never `secrets: inherit`. The job's first step fails if the token is empty. |
+| `CLOUDFLARE_API_TOKEN` | secret of that environment | No longer `required`. The caller job has **no** `secrets:` section (an empty `secrets: {}` fails actionlint). Never `secrets: inherit`. The job's first step fails if the token is empty. |
 | Smoke secrets | secrets of that environment, named in `smoke_secret_names` | Up to 8. Exported to `smoke_command` only, masked. |
 | `NEXT_PUBLIC_*` build values | **repository** variables, passed in `build_env` | Inputs are evaluated in the caller job, which cannot read environment variables. |
 | `permissions` | caller job | `contents: read`, `issues: write` (unchanged). |

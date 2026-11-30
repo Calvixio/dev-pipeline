@@ -55,6 +55,7 @@ jobs:
       #   test-results/**/*.png
       # smoke_artifact_retention_days: 7
       # preflight_command: node scripts/check-staging-target.mjs wrangler.jsonc   # runs before the build; no token
-    # No secrets here: CLOUDFLARE_API_TOKEN comes from the environment above.
-    # Never `secrets: inherit` (it hands over every repository secret).
-    secrets: {}
+    # No `secrets:` section: CLOUDFLARE_API_TOKEN comes from the environment
+    # above. Leave the section out entirely: an empty `secrets: {}` is
+    # rejected by actionlint. Never `secrets: inherit` (it hands over every
+    # repository secret).
