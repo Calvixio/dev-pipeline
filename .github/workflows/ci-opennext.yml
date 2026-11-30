@@ -84,6 +84,17 @@ on:
       timeout_minutes:
         type: number
         default: 30
+      docs_only:
+        description: >
+          Skip every build and smoke step when the PR changes only docs. The
+          job still runs and its check still reports (passing), so a ruleset
+          that requires it keeps working. This workflow decides, not the
+          caller: docs-only means every changed path, both sides of a
+          rename, is Markdown under docs/ or at the repo root, and no
+          non-Markdown file names it. Anything else, and any event other
+          than pull_request, runs every step. Safe to set true always.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,10 +110,56 @@ jobs:
     steps:
       - name: Check out caller repo
         uses: actions/checkout@v7
+        with:
+          # On a PR, HEAD is the merge commit and HEAD^1 the base tip, so two
+          # commits are enough to list what the PR changes.
+          fetch-depth: ${{ inputs.docs_only && 2 || 1 }}
+
+      # The check must report on every PR, so this is not a paths filter
+      # (that would leave a required check pending). The job runs and the
+      # steps below skip themselves. Same rule as bible-in-song's ci.yml.
+      - name: Docs-only change?
+        id: scope
+        if: inputs.docs_only && github.event_name == 'pull_request'
+        run: |
+          set -uo pipefail
+          if ! changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
+            echo "::warning::Could not list the PR's changed files; running every step."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only=true
+          [ -n "$changed" ] || docs_only=false
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            case "$p" in
+              docs/*.md) ;; # case's * crosses "/", so any depth
+              */*) docs_only=false; echo "not docs: $p"; continue ;;
+              *.md) ;;
+              *) docs_only=false; echo "not docs: $p"; continue ;;
+            esac
+            # A doc that code or a test reads (by path) is not docs-only.
+            if git grep -qF -e "$p" -- ':!*.md'; then
+              docs_only=false
+              echo "read by code: $p"
+            fi
+          done <<< "$changed"
+          echo "docs_only=$docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          if [ "$docs_only" = true ]; then
+            {
+              echo "### Docs-only PR: build and smoke steps skipped"
+              echo
+              # The backticks are Markdown, not command substitution.
+              # shellcheck disable=SC2016
+              while IFS= read -r p; do printf -- '- `%s`\n' "$p"; done <<< "$changed"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # Fetched into the workspace (checkout cannot write outside it), then
       # moved to RUNNER_TEMP so the caller's lint and build never see it.
       - name: Fetch dev-pipeline scripts
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/checkout@v7
         with:
           repository: ${{ inputs.pipeline_repository }}
@@ -110,9 +167,11 @@ jobs:
           path: .dev-pipeline
           sparse-checkout: scripts
       - name: Move dev-pipeline scripts out of the workspace
+        if: steps.scope.outputs.docs_only != 'true'
         run: mv .dev-pipeline "$RUNNER_TEMP/dev-pipeline"
 
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: ${{ inputs.node_version }}
           cache: npm
@@ -122,12 +181,12 @@ jobs:
       # wait step joins it before lint, so lint and every later step see the
       # same database and env vars as before.
       - name: Set up Supabase CLI
-        if: inputs.use_supabase
+        if: steps.scope.outputs.docs_only != 'true' && (inputs.use_supabase)
         uses: supabase/setup-cli@v3
         with:
           version: ${{ inputs.supabase_cli_version }}
       - name: Start local Supabase in the background
-        if: inputs.use_supabase
+        if: steps.scope.outputs.docs_only != 'true' && (inputs.use_supabase)
         env:
           EXCLUDE: ${{ inputs.supabase_exclude }}
         run: |
@@ -168,11 +227,12 @@ jobs:
           echo $! > "$RUNNER_TEMP/supabase-start.pid"
 
       - name: Install
+        if: steps.scope.outputs.docs_only != 'true'
         run: npm ci
 
       # Before the build: Next inlines NEXT_PUBLIC_* at build time.
       - name: Wait for Supabase, then apply migrations + seed
-        if: inputs.use_supabase
+        if: steps.scope.outputs.docs_only != 'true' && (inputs.use_supabase)
         run: |
           rc_file="$RUNNER_TEMP/supabase-start.rc"
           pid=$(cat "$RUNNER_TEMP/supabase-start.pid")
@@ -223,16 +283,19 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Lint
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           CMD: ${{ inputs.lint_command }}
         run: bash -eo pipefail -c "$CMD"
 
       - name: Typecheck
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           CMD: ${{ inputs.typecheck_command }}
         run: bash -eo pipefail -c "$CMD"
 
       - name: Unit tests (if a test script exists)
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           CMD: ${{ inputs.test_command }}
         run: |
@@ -243,12 +306,13 @@ jobs:
           fi
 
       - name: OpenNext build
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           CMD: ${{ inputs.build_command }}
         run: bash -eo pipefail -c "$CMD"
 
       - name: Write .dev.vars for the preview
-        if: inputs.preview_vars != '' || inputs.use_supabase
+        if: steps.scope.outputs.docs_only != 'true' && (inputs.preview_vars != '' || inputs.use_supabase)
         env:
           PREVIEW_VARS: ${{ inputs.preview_vars }}
         run: |
@@ -269,6 +333,7 @@ jobs:
           grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .dev.vars | tr -d '=' | sed 's/^/  /'
 
       - name: Start preview and wait until it answers
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           CMD: ${{ inputs.preview_command }}
           URL: ${{ inputs.preview_url }}
@@ -293,6 +358,7 @@ jobs:
           echo "Preview answered at $URL with HTTP $code after ${SECONDS}s."
 
       - name: Cache Playwright browsers
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
@@ -301,6 +367,7 @@ jobs:
       # Installed outside the caller's project so it never touches their
       # lockfile, at a pinned version.
       - name: Install Playwright
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           PW_VERSION: ${{ inputs.playwright_version }}
         run: |
@@ -309,6 +376,7 @@ jobs:
           (cd "$dir" && npx --no-install playwright install --with-deps chromium)
 
       - name: Smoke test the preview
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           URL: ${{ inputs.preview_url }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
@@ -333,7 +401,7 @@ jobs:
           fi
 
       - name: Upload screenshots
-        if: always()
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: smoke-screenshots

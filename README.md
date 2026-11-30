@@ -108,6 +108,11 @@ are not available to PRs from forks.
   so CODEOWNERS on `.github/**` with required code owner review is what stops
   a PR from editing its own checks. See
   [docs/agent-identity.md](docs/agent-identity.md#related-hardening-separate-ask-first).
+- **Docs-only PRs**: `docs_only: true` on `ci-opennext.yml` skips the build
+  and smoke steps when every changed file is Markdown in `docs/` or the root
+  and no code names it. The workflow checks that itself, and the check still
+  reports, so it is safe to set always. Never use a `paths` filter on a
+  workflow whose check is required: it would stay pending and block merges.
 - **Tuning the reviewer**: edit `prompts/reviewer.md`.
 - **Default risk paths**: `config/risk-paths.default.yml`.
 - **Releasing**: tag, then move `v1`. See [docs/tag-ruleset.md](docs/tag-ruleset.md#releasing-a-new-version).
