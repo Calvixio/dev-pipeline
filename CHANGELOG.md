@@ -59,8 +59,12 @@ With `smoke_command`, the repo's own Playwright gets its browsers, cached on
 - **Failure issue:** title `Deploy failed (<env>): <repo> <sha7>`, where `<env>`
   is `environment`, else `wrangler_env`. With neither set, the v1.0.3 title is
   kept. It gets the prefix `ROLLBACK FAILED:` when the rollback failed or was
-  unverified, and labels `deploy-failed` and `<env>`, created if missing. If the
-  labels or assignee are rejected, it is opened again without them.
+  unverified, and labels `deploy-failed` and `<env>`, created if missing. If
+  `gh issue create` fails (for example, a label is rejected), the issue is
+  opened again with no labels and no assignee. GitHub does **not** reject an
+  `issue_assignee` who cannot be assigned. It drops that assignee silently,
+  and the issue opens with its labels, no assignee and no warning, so nobody
+  is notified (canary R11). Check the login before relying on it.
 - The artifact is named `deploy-smoke-report` when `smoke_artifact_paths` is
   set (otherwise `deploy-smoke-screenshots`, as before).
 
@@ -167,8 +171,11 @@ what to look at.
 10. **Rollback cannot verify** (item 9). Best effort: point the rollback at a
     version that is not live, or check by reading the code path. Expect the
     `ROLLBACK FAILED:` title prefix.
-11. **Bad label or assignee** (item 10). `issue_assignee` set to a user without
-    access. The issue still opens, without the assignee, with a warning.
+11. **Unassignable assignee** (item 10). Set `issue_assignee` to a user who
+    cannot be assigned (`ghost`). GitHub drops the assignee silently, so the
+    issue still opens, with its labels but no assignee and no warning. The
+    retry with no labels and no assignee covers a failed `gh issue create`,
+    and was proven locally with a stub `gh`.
 12. **Repo Playwright** (item 6). `smoke_command: npx playwright test` with
     `@playwright/test` in the canary. The first run installs browsers, and the
     second restores them from the cache.
@@ -208,3 +215,9 @@ Then tag (Dan), and pin bible-in-song's callers to the tag's commit SHA.
   step. It should be read-only by contract and separate from
   `preflight_command`, and the token must stay out of every other repo-code
   step.
+- **Warn when the assignee does not stick.** After the issue is created,
+  read its assignees back (`gh issue view --json assignees`). If
+  `issue_assignee` was set but the issue has no assignees, write a
+  `::warning::` naming the login. A typo or a login without access then shows
+  up, instead of silently cutting the phone notification (canary R11, run
+  46687378358).
