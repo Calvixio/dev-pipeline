@@ -412,6 +412,7 @@ not evidence for the tag. Order:
 | Run | Run ID | Date (UTC) | Result | Checks | Evidence |
 |---|---|---|---|---|---|
 | R0 | 46675570108 | 2026-12-01 | ✅ pass | recovery | Candidate `51037bc` (canary `63a00e1`), `uses:` and `pipeline_ref` both at it. `first_deploy: false`. Rollback target `524c5a26…` (R6's broken version, as expected). Deployed `bd6e84c9-07d8-485c-811a-f7370aab5674`. Smoke env `DEPLOYED_VERSION_ID: bd6e84c9…`; first poll matched: `GET / -> 200 canary run-46675570108 (version bd6e84c9…)`, **no `waiting for` lines** (the new version already answered after the 15 s delay), so the wait loop itself is still proven only locally. Live: HTTP 200, `x-version-id: bd6e84c9…`, `canary run-46675570108`. |
+| R1 | 46676614161 | 2026-12-01 | ✅ pass | 1, 15 | Repository secrets: none; `canary` holds the token and both dummies. `environment: canary`, `first_deploy: false`, pipeline at `51037bc`. Preflight `preflight sees token: unset`. Rollback target `bd6e84c9…` (R0). Deployed `63d8200b-e046-4ad4-9d99-4d1442b56eab`; smoke `DEPLOYED_VERSION_ID` matched on the first poll: `GET / -> 200 canary run-46676614161 (version 63d8200b…)`. Rollback and issue skipped; no new issue. Deployment 8199694229 `success` with the Worker URL. Live: 200, `x-version-id: 63d8200b…`, `canary run-46676614161`. |
 
 #### Pass 1: candidate `8673719` (canary commit `4fe6086`). Stopped at R6
 
