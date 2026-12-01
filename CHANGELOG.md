@@ -31,7 +31,7 @@ unchanged. Design: bible-in-song `docs/plans/release-yml-design.md`, section 3.
 | Input / output | Default | What it does |
 | --- | --- | --- |
 | `environment` | `""` (none) | The deploy job runs in this GitHub environment, so it can read its secrets, and GitHub records a Deployment with `deployed_url`. |
-| `smoke_command` | `""` | Your own smoke test, run in the repo with `BASE_URL`. Set exactly one of it and `smoke_paths` (which is no longer required). |
+| `smoke_command` | `""` | Your own smoke test, run in the repo with `BASE_URL` and `DEPLOYED_VERSION_ID` (the version just deployed). Set exactly one of it and `smoke_paths` (which is no longer required). |
 | `smoke_secret_names` + secrets `SMOKE_SECRET_1`…`8` | `""` / unset | Up to 8 secrets for `smoke_command` only, one per value. The caller passes each value in a declared slot (`SMOKE_SECRET_1: ${{ secrets.STAGING_SITE_PASSWORD }}`), and line *n* of `smoke_secret_names` names the variable slot *n* is exported as. Every line is masked. A named slot that is empty fails the run; a passed slot with no name only warns. `CLOUDFLARE_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, `NODE_*`, `NPM_*`, `LD_*` and `PATH`-like names are refused. Fixed slots because a reusable workflow only sees secrets the caller passes (GitHub's "Reuse workflows" page). |
 | `smoke_artifact_paths` | `""` (smoke.mjs screenshots) | What to upload from the smoke test. Paths naming a trace, zip or video are refused. |
 | `smoke_artifact_retention_days` | `30` | 1–90. |
@@ -77,6 +77,18 @@ These apply even to a caller that sets none of the new inputs:
 - **No rollback target, no deploy.** If the live version cannot be read, the
   job now fails before deploying, unless `first_deploy: true`. v1.0.3
   deployed anyway with nothing to roll back to.
+- **The smoke test may still be talking to the previous version.** After the
+  delay, Cloudflare's edge can still serve the previous version. A smoke test
+  that cannot tell old from new then passes, and a broken version stays live
+  with no rollback. Canary R6 (run 46663156108) did exactly this: it deployed
+  a Worker returning 500, smoke saw the old version's 200, and the run was
+  green. v1.0.3 had the same gap. Now `smoke_command` gets
+  `DEPLOYED_VERSION_ID`, but nothing changes unless the test uses it. The app
+  should expose `CF_VERSION_METADATA` as an `x-version-id` header, and the
+  test should wait until that header equals `DEPLOYED_VERSION_ID`, with a
+  deadline, before judging (README, "Smoke test the new version, not the old
+  one"). `smoke_paths` does not wait. A smoke secret named
+  `DEPLOYED_VERSION_ID` cannot override the value.
 - **Rollback after a failed deploy command, and verification.** These are the
   item 8 and 9 fixes above. They change outcomes only for runs that would
   otherwise have left a bad or unsmoked version live.
@@ -94,6 +106,10 @@ These apply even to a caller that sets none of the new inputs:
   environment variables.
 - The very first deploy of a new Worker needs `first_deploy: true` for that
   run only. Remove it afterwards.
+- With `smoke_command`, make the app send its version (`x-version-id` from
+  the `CF_VERSION_METADATA` binding), and make the test wait for
+  `DEPLOYED_VERSION_ID` before judging. Without this, a failed deploy can
+  pass smoke.
 - Permissions are unchanged: `contents: read`, `issues: write`.
 
 ### Canary checks before tagging
@@ -128,7 +144,10 @@ what to look at.
    is empty".
 6. **Deliberate bad deploy that must roll back** (items 3, 9, 10). Deploy a
    good version, then deploy a commit whose `smoke_command` fails (`exit 1`,
-   then again with a Worker that returns 500 on `/`). Expect `smoke_outcome`
+   then again with a Worker that returns 500 on `/`). The canary's smoke test
+   first waits until `x-version-id` equals `DEPLOYED_VERSION_ID`, so the 500
+   is judged on the new version, not on the old one the edge may still
+   serve. Expect `smoke_outcome`
    `failure`, `wrangler rollback`, `rollback_result` `verified`, a red run, an
    issue titled `Deploy failed (canary): <repo> <sha7>` labelled
    `deploy-failed` and `canary` and assigned, and the Worker URL serving the

@@ -124,6 +124,52 @@ deploy when it cannot read the live version),
 `preflight_command`. New outputs: `previous_version_id`, `rollback_result`,
 `smoke_outcome`.
 
+### Smoke test the new version, not the old one
+
+After a deploy, Cloudflare's edge can keep serving the **previous** version
+for longer than `smoke_delay_seconds`. A smoke test that cannot tell the two
+apart can then pass against the old version, and a broken new version stays
+live with nothing rolled back. The v1.2.0 canary did exactly that (run R6).
+
+So `smoke_command` gets `DEPLOYED_VERSION_ID`, the Worker version ID that was
+just deployed. Use it like this:
+
+1. **The app reports its version.** Add the version-metadata binding to
+   `wrangler.jsonc`:
+
+   ```jsonc
+   "version_metadata": { "binding": "CF_VERSION_METADATA" }
+   ```
+
+   Then set a response header from it, for example `x-version-id`. In a
+   plain Worker, use `env.CF_VERSION_METADATA.id`. In an OpenNext app, use
+   `getCloudflareContext().env.CF_VERSION_METADATA.id` in middleware.
+
+2. **The smoke test waits for that version, with a deadline, before it
+   judges anything.** For example:
+
+   ```js
+   const deadline = Date.now() + 120_000;
+   let res;
+   for (;;) {
+     res = await fetch(`${process.env.BASE_URL}/`, { cache: "no-store" });
+     if (res.headers.get("x-version-id") === process.env.DEPLOYED_VERSION_ID) break;
+     if (Date.now() > deadline) throw new Error("new version never served");
+     await new Promise((r) => setTimeout(r, 5_000));
+   }
+   // Only now check the status, the body, the pages.
+   ```
+
+   A response from the new version that has no header, a wrong header or an
+   error status never matches. The test then waits out the deadline and
+   fails, which rolls the deploy back.
+
+The header shows only an opaque version ID. If that is still too much for a
+public site, send it only to requests that carry a smoke-test secret.
+
+`smoke_paths` (smoke.mjs) does not do this wait. It relies on
+`smoke_delay_seconds` alone, as before.
+
 ## Things to know
 
 - **Skipped = passing.** GitHub treats a skipped required check as success.

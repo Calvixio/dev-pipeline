@@ -48,7 +48,7 @@ jobs:
       # Smoke test: exactly one of smoke_paths and smoke_command.
       smoke_paths: |
         /
-      # smoke_command: npx playwright test --project=smoke   # gets BASE_URL
+      # smoke_command: npx playwright test --project=smoke   # gets BASE_URL and DEPLOYED_VERSION_ID (README: wait for it)
       # smoke_secret_names: |                      # line n = variable name for slot SMOKE_SECRET_n below
       #   SITE_PASSWORD
       # smoke_artifact_paths: |                    # never traces or videos

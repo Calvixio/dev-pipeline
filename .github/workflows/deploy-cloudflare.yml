@@ -9,7 +9,8 @@ name: deploy-cloudflare
 #   3. Record the currently deployed version (the rollback target), deploy,
 #      read the new version back.
 #   4. Smoke test the deployed URL: smoke.mjs (smoke_paths) or the repo's own
-#      command (smoke_command).
+#      command (smoke_command), which gets BASE_URL and DEPLOYED_VERSION_ID so
+#      it can wait until the new version is the one answering.
 #   5. On any failure after the deploy started: wrangler rollback to the
 #      recorded version, verify it is live, fail the job, and open a GitHub
 #      issue naming the environment (assign it to get a phone notification).
@@ -47,6 +48,9 @@ on:
         description: >-
           Your own smoke test, run in the checked-out repo with BASE_URL set to
           deployed_url (no trailing slash), e.g. `npx playwright test --project=staging-smoke`.
+          It also gets DEPLOYED_VERSION_ID, the Worker version just deployed: wait
+          until the app reports that version (e.g. an x-version-id header) before
+          judging, or the test may pass against the previous version (README).
           A non-zero exit triggers the same rollback as a smoke.mjs failure.
           Set exactly one of smoke_paths and smoke_command.
         type: string
@@ -522,8 +526,12 @@ jobs:
         # No CLOUDFLARE_API_TOKEN here: this step runs the repo's own code.
         # Only the SMOKE_SECRET_1..8 slots the caller passes reach it, under the
         # names given in smoke_secret_names.
+        # smoke_command also gets DEPLOYED_VERSION_ID: the edge can keep serving
+        # the previous version after the delay, and a smoke test that cannot
+        # tell old from new passes against it (canary R6).
         env:
           URL: ${{ inputs.deployed_url }}
+          DEPLOYED_VERSION_ID: ${{ steps.deployed.outputs.version_id }}
           SMOKE_PATHS: ${{ inputs.smoke_paths }}
           SMOKE_COMMAND: ${{ inputs.smoke_command }}
           SMOKE_SECRET_NAME_1: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[0] }}
@@ -543,6 +551,9 @@ jobs:
           SMOKE_SECRET_NAME_8: ${{ fromJSON(steps.smoke_names.outputs.json || env.SMOKE_SLOTS_UNUSED)[7] }}
           SMOKE_SECRET_VALUE_8: ${{ secrets.SMOKE_SECRET_8 }}
         run: |
+          # Kept aside, then set on the command itself, so a smoke secret of the
+          # same name cannot replace it.
+          deployed_version_id="$DEPLOYED_VERSION_ID"
           for i in 1 2 3 4 5 6 7 8; do
             name_var="SMOKE_SECRET_NAME_$i"
             value_var="SMOKE_SECRET_VALUE_$i"
@@ -566,7 +577,7 @@ jobs:
             export "$name=$value"
           done
           if [ -n "$SMOKE_COMMAND" ]; then
-            BASE_URL="${URL%/}" bash -eo pipefail -c "$SMOKE_COMMAND"
+            DEPLOYED_VERSION_ID="$deployed_version_id" BASE_URL="${URL%/}" bash -eo pipefail -c "$SMOKE_COMMAND"
           else
             printf '%s\n' "$SMOKE_PATHS" > "$RUNNER_TEMP/smoke-paths.txt"
             node "$RUNNER_TEMP/dev-pipeline/scripts/smoke.mjs" "$URL" "$RUNNER_TEMP/smoke-paths.txt" "$RUNNER_TEMP/screenshots"
