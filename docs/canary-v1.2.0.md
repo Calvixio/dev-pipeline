@@ -1,6 +1,6 @@
 # Canary plan for v1.2.0 (`deploy-cloudflare.yml`)
 
-**Status: running.** See "Results" in section 1. Creating the
+**Status: complete (2026-12-01).** Every check passed on candidate `51037bc`; see "Results" and "Pass 2 summary" in section 1. Creating the
 repo, the token, the Worker and the secrets is **Ask first**, and Dan does
 each of those steps by hand (section 2). The checks are numbered as in
 `CHANGELOG.md` → v1.2.0 → "Canary checks before tagging".
@@ -416,7 +416,7 @@ not evidence for the tag. Order:
 | R2 | 46677757140 | 2026-12-01 | ✅ pass | 1, 4 | Rollback target `63d8200b…` (R1). Deployed `82d48be0-4531-494d-aef2-ab9f68da988d`; smoke matched it on the first poll (`GET / -> 200 canary run-46677757140 (version 82d48be0…)`). Summary step got `VERSION: 82d48be0…`, `PREV: 63d8200b…`; outputs `version_id`, `previous_version_id`, `rollback_result` (rollback skipped ⇒ `not attempted`), `smoke_outcome` set. Exactly one new Deployment, 8199850323, `success` with the Worker URL and this run's job. No new issue. Live: 200, `x-version-id: 82d48be0…`, `canary run-46677757140`. Job summary text: Dan to glance. |
 | R3 | 46678662323 | 2026-12-01 | ✅ pass | 5 (pass path) | Slots: `SMOKE_SECRET_NAME_1: CANARY_DUMMY`, `_2: CANARY_DUMMY_MULTI`, values `***`; slot 3+ unused and empty. Smoke printed `CANARY_DUMMY=***`, `CANARY_DUMMY_MULTI=***`, `***` (both lines masked). Dan's leak search: nothing. No bare 16–32-character hex token in the log except the account ID. Rollback target `82d48be0…` (R2), deployed `8994e21d-106a-46aa-93af-d1faeb13609e`, smoke matched on the first poll (`GET / -> 200 canary run-46678662323 (version 8994e21d…)`). Rollback and issue skipped, one Deployment (8199979434), no new issue. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323`. This is "R3's version" for later rows. |
 | R4 | 46679628848 | 2026-12-01 | ✅ pass (red on purpose) | 5 (fail path) | Slots 1–2 `***`, slot 3 `CANARY_NOT_SET` empty → `SMOKE_SECRET_3 (for CANARY_NOT_SET) is empty. … in the 'canary' environment.`, exit 1, before the smoke command ran. Rollback target `8994e21d…` (R3), deployed `6e487472…`, then `Rolled back to 8994e21d… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #4 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 63a00e1`, labels `deploy-failed`, `canary`, no assignee. Deployment 8200120337 `failure`. Summary skipped (by design). No hex leak. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3). |
-| R5 | 46681021790 | 2026-12-01 | ✅ pass (red on purpose) | 6 (smoke `exit 1`), 10 (assignee) | Rollback target `8994e21d…` (R3). Deployed `c6209f1c…`; smoke matched it on the first poll (`GET / -> 200 canary run-46681021790 (version c6209f1c…)`), then `smoke-fail: failing on purpose`, exit 1. `Rolled back to 8994e21d… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #5 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 63a00e1`, labels `deploy-failed`, `canary`, **assigned HelpOnTheWay-bit**; phone notified (Dan confirmed). Deployment 8200306972 `failure`. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3). |
+| R5 | 46681021790 | 2026-12-01 | ✅ pass (red on purpose) | 6 (smoke `exit 1`, assigned issue) | Rollback target `8994e21d…` (R3). Deployed `c6209f1c…`; smoke matched it on the first poll (`GET / -> 200 canary run-46681021790 (version c6209f1c…)`), then `smoke-fail: failing on purpose`, exit 1. `Rolled back to 8994e21d… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #5 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 63a00e1`, labels `deploy-failed`, `canary`, **assigned HelpOnTheWay-bit**; phone notified (Dan confirmed). Deployment 8200306972 `failure`. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3). |
 | R6 | 46682019746 | 2026-12-01 | ✅ pass (red on purpose) | 6 (HTTP 500) | Deploy with `--var CANARY_MODE:broken`, rollback target `8994e21d…` (R3), deployed `0b4a9551-efae-43bc-8487-24ce8b650d61`. Smoke `DEPLOYED_VERSION_ID: 0b4a9551…`; first poll already from the new version: `GET / -> 500 broken on purpose (version 0b4a9551…)`, exit 1. **No `waiting for` lines**: the edge had the new version after the 15 s delay this time, so the wait loop is still proven only locally (fake edge, 2026-12-01). `Rolled back to 8994e21d… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #6, labels `deploy-failed`, `canary`, assigned HelpOnTheWay-bit. Deployment 8200440232 `failure`. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3), not `broken on purpose`. |
 | R7 | 46683763451 | 2026-12-01 | ✅ pass (red on purpose) | 7 (the v1.0.3 gap) | `deploy_command` `… --var CANARY_MODE:ok && exit 1`. Rollback target `8994e21d…` (R3). wrangler printed `Uploaded dp-canary-v120`, `Deployed dp-canary-v120 triggers`, `Current Version ID: 92e180f4-cf78-40fb-9cde-35cf6e0f75b6`, then the step exited 1, so the new version **was live**. Read deployed version, Wait and Smoke skipped. Roll back saw the live version was not the target, rolled back: `Rolled back to 8994e21d… and verified it is serving 100% (attempt 1)`; `DEPLOY_OUTCOME: failure`, `SMOKE_OUTCOME: skipped`, `ROLLBACK_RESULT: verified`. Issue #7, labels `deploy-failed`, `canary`, no assignee; body: deploy failure, smoke skipped, new version "none read", rollback verified. Deployment 8200672567 `failure`. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3). |
 | R8 | 46684493278 | 2026-12-01 | ✅ pass (red on purpose) | 8 | `deploy_command: exit 1`; Deploy red immediately, no upload. Rollback target `8994e21d…` (R3). Roll back: `Previous version 8994e21d… is still serving 100%; nothing to roll back.`; `DEPLOY_OUTCOME: failure`, `SMOKE_OUTCOME: skipped`, `ROLLBACK_RESULT: not needed`. Issue #8, labels `deploy-failed`, `canary`, body "Rollback: not needed". Deployment 8200773694 `failure`. Live: 200, `x-version-id: 8994e21d…`, `canary run-46678662323` (R3). |
@@ -432,6 +432,62 @@ not evidence for the tag. Order:
 | R17 (duplicate) | 46692035136 | 2026-12-01 | same as R17 | — | Accidental second dispatch, 2 min later. Identical step results and `preflight sees token: unset`; it opened a second, identically titled issue (#14). Failure issues are not de-duplicated: every failed run opens its own. Not evidence for any check. |
 | R18 | 46692642368 | 2026-12-01 | ✅ pass (red on purpose) | 16 (old `pipeline_ref`) | `pipeline_ref: v1`; the scripts checkout landed on `26d53f7` (= `v1.0.2`, where `v1` still points, as intended). Red at "Move dev-pipeline scripts out of the workspace": `pipeline_ref 'v1' has no scripts/deployed-version.mjs. Set pipeline_ref equal to the @ref in your uses: line.` Account check, setup-node, Install, Build, Record, Deploy, Smoke and Roll back all skipped; `DEPLOY_OUTCOME: skipped`. Issue #15, labels `deploy-failed`, `canary`; body: deploy skipped, "Rollback: not attempted (deploy step not reached)". Live unchanged: `x-version-id: d73227ac…` (R14). |
 | R19 | 46693006256 | 2026-12-01 | ✅ pass (red on purpose) | 17 (no target, no flag) | `wrangler_env: nofirst`, `first_deploy: false`. Record: `This Worker does not exist on your account. [code: 10007]`, then `Could not read the live version, so there would be nothing to roll back to. Not deploying. If this Worker has never been deployed, set first_deploy: true for this one run.`, exit 1. Deploy, Read, Wait, Smoke and Roll back skipped; `DEPLOY_OUTCOME: skipped`. Issue #16, labels `deploy-failed`, `canary`; body: deploy skipped, "Rollback: not attempted (deploy step not reached)". The `-nofirst` workers.dev host still returns HTTP 404 after the run, so no Worker was created. Main host unchanged (R14). |
+| R20 | 46693646060 | 2026-12-01 | ✅ pass (red on purpose) | 2, 3 | Workflow `canary-noenv` (pinned `51037bc`), `environment:` empty, `GH_ENVIRONMENT` empty. Repository secrets: none. `HAS_TOKEN: false`; red at step 2, "Require the Cloudflare token", before checkout: `CLOUDFLARE_API_TOKEN is empty. The caller job must pass it by name in its secrets: section. A secret that exists only in an environment is empty unless the environment input names that environment.` Everything else skipped except Upload (nothing) and Open an issue. No environment URL evaluated, and **no Deployment** created (newest is R19's 8201908089, 16:35:27, before this run started at 16:38:34). Issue #17 `Deploy failed: HelpOnTheWay-bit/deploy-canary 63a00e1` (no environment in the title), label `deploy-failed` only; body: deploy skipped, "Rollback: not attempted (deploy step not reached)". Live unchanged (R14). |
+
+#### Pass 2 summary (candidate `51037bc`, canary `63a00e1`)
+
+Since `51037bc`, only `CHANGELOG.md` and this plan have changed
+(`git diff --stat 51037bc HEAD`), so the runs below test the workflow and
+scripts that get tagged.
+
+| Check | Run(s), pass 2 | Result |
+|---|---|---|
+| 1 Environment secret passed by name | R1, R2 (and R0) | ✅ |
+| 2 Empty environment name = no environment | R20 | ✅ |
+| 3 Missing token stops before checkout | R20 | ✅ |
+| 4 Good deploy (previous version, outputs, one Deployment) | R2 | ✅ (job summary text: Dan's glance) |
+| 5 Masking through slots; missing slot fails | R3, R4 | ✅ |
+| 6 Bad deploy rolls back (smoke `exit 1`; real 500), assigned issue | R5, R6 | ✅ |
+| 7 Live deploy, then step fails: rolled back | R7 | ✅ |
+| 8 Deploy fails before going live: `not needed` | R8 | ✅ |
+| 9 First deploy (`impossible`), then flag left on | R9, R10 | ✅ |
+| 10 Rollback cannot verify | Local stub test (2026-11-30); the Roll back step is byte-identical at `51037bc` | ✅ (local only, by design) |
+| 11 Unassignable assignee (corrected check) | R11 | ✅ |
+| 12 Repo Playwright, cached browsers | R12, R14 (warm); cold install from pass 1 R1 (`8673719`, same install steps) | ✅ |
+| 13 Report artifact, 7 days, no trace; trace path refused | R14, R15 | ✅ |
+| 14 Cancel mid-smoke still rolls back and opens an issue | R16 | ✅ |
+| 15 Preflight has no token; failing preflight builds nothing | R1, R2, R17 | ✅ |
+| 16 Old `pipeline_ref` stops before building | R18 | ✅ |
+| 17 No rollback target without `first_deploy` | R19 | ✅ |
+
+R13 was skipped (optional). The duplicate R17 run, 46692035136, is not
+evidence for any check.
+
+**Found and fixed during the canary:**
+
+- `68930ee`: the caller must pass `CLOUDFLARE_API_TOKEN` by name, even from
+  an environment. Found in pass 1, R1's first attempt.
+- `c9e5f8d`: `fromJSON('')` in a skipped step failed the smoke step's
+  template.
+- `9cd9740`: smoke secrets travel in fixed slots `SMOKE_SECRET_1..8`. A
+  name lookup cannot see secrets the caller did not pass.
+- `803d57d`: `smoke_command` gets `DEPLOYED_VERSION_ID`, and the README
+  documents the `x-version-id` wait. Pass 1's R6 was a false green.
+- Docs:
+  - Check 11 corrected: GitHub drops an unassignable assignee silently (`cb550a1`).
+  - R12 expects a warm cache.
+  - R9's Roll back step goes red by design.
+  - Summary is skipped on failure by design.
+
+**Known and accepted, not fixed in v1.2.0:**
+
+- The wait-for-version loop is proven only locally. Live, every new version
+  answered within the delay.
+- No read-back warning for an assignee that did not stick (CHANGELOG
+  "Later").
+- Failure issues are not de-duplicated.
+- The issue's manual rollback command ends with a stray space.
+- A cancelled run's issue is still titled "Deploy failed".
 
 #### Pass 1: candidate `8673719` (canary commit `4fe6086`). Stopped at R6
 
@@ -442,7 +498,7 @@ not evidence for the tag. Order:
 | R2 | 46542702714 | 2026-12-01 | ✅ pass | 1, 4 | `first_deploy: false`, delay 15 s. Record printed `Rollback target: b80741d5…` (R1's version). Deployed `d3f5a655-68ad-4a1a-9b01-dfdee0cc8edd`, read back the same. Smoke `GET / -> 200 canary run-46542702714`. Roll back and issue skipped. Outputs `version_id`, `previous_version_id`, `rollback_result` (skipped rollback ⇒ `not attempted`) and `smoke_outcome` set. Exactly one new Deployment, 8182056633 (`canary`). Playwright cache **hit**, `install-deps` only. No new issue. Live = R2. |
 | R3 | 46550902546 | 2026-12-01 | ✅ pass | 5 (pass path) | Environment-only secrets reached the smoke step through slots 1–2: env shows `SMOKE_SECRET_NAME_1: CANARY_DUMMY`, `_2: CANARY_DUMMY_MULTI`, values `***`; slots 3–8 unused and empty. Smoke printed `CANARY_DUMMY=***`, then `CANARY_DUMMY_MULTI=***` and `***` (both lines of the multi-line value masked). Dan's leak search for the first 8 characters of each value found nothing; no bare 16–32-character hex token appears in the log either. Rollback target `d3f5a655…` (R2), deployed `cfb00c86-d7c4-4c72-89e7-1bab47aecdf5`, smoke `GET / -> 200 canary run-46550902546`, rollback and issue skipped, one Deployment (8183072082). Live = R3. |
 | R4 | 46658392506 | 2026-12-01 | ✅ pass (red on purpose) | 5 (fail path), part of 6 | Slots 1–2 `***`, slot 3 named `CANARY_NOT_SET` and empty. Smoke step: `SMOKE_SECRET_3 (for CANARY_NOT_SET) is empty. … in the 'canary' environment.`, exit 1, before the smoke command ran. Rollback target `cfb00c86…` (R3), deployed `2e46aee7…`, then `Rolled back to cfb00c86… and verified it is serving 100% (attempt 1)`; `ROLLBACK_RESULT: verified`. Issue #2 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 4fe6086`, labels `deploy-failed`, `canary`, no assignee, body lists deploy success / smoke failure / rollback verified. Deployment 8197169536 ended `failure`. Summary skipped: by design (`if: success()` since v1.0, it reports a successful deploy; the issue carries the failure). Live = R3. |
-| R5 | 46662364845 | 2026-12-01 | ✅ pass (red on purpose) | 6 (smoke `exit 1`), 10 (assignee) | Rollback target `cfb00c86…` (R3), deployed `c93278df…`, smoke `GET / -> 200 canary run-46662364845` then exit 1. `Rolled back to cfb00c86… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #3 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 4fe6086`, labels `deploy-failed`, `canary`, **assigned HelpOnTheWay-bit**. Deployment 8197715446 `failure`. Phone notified (Dan confirmed). Live = R3. |
+| R5 | 46662364845 | 2026-12-01 | ✅ pass (red on purpose) | 6 (smoke `exit 1`, assigned issue) | Rollback target `cfb00c86…` (R3), deployed `c93278df…`, smoke `GET / -> 200 canary run-46662364845` then exit 1. `Rolled back to cfb00c86… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #3 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 4fe6086`, labels `deploy-failed`, `canary`, **assigned HelpOnTheWay-bit**. Deployment 8197715446 `failure`. Phone notified (Dan confirmed). Live = R3. |
 | R6 | 46663156108 | 2026-12-01 | ✗ **false green** | 6 (500) not proven | The deploy used `--var CANARY_MODE:broken` and made version `524c5a26-2693-495e-a01f-15debb2b2550`, read back as deployed. After the 15 s wait, smoke got `GET / -> 200 canary run-46550902546`: R3's version, still served by the edge, not the new one. Smoke passed, so there was no rollback and no issue. Afterwards the URL served `broken on purpose` with HTTP 500, so a bad version is **live**. Cause: `canary-smoke.mjs` accepts any `canary …` body, so it cannot tell the old version from the new, and 15 s was not enough propagation this time (R2, R3 and R5 saw their own version at 15 s). See "R6 false green" below. |
 
 **R1 evidence:**
