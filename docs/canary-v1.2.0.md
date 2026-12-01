@@ -361,6 +361,7 @@ run log, the Deployments API and the live URL, read-only.
 | R3 | 46550902546 | 2026-12-01 | ✅ pass | 5 (pass path) | Environment-only secrets reached the smoke step through slots 1–2: env shows `SMOKE_SECRET_NAME_1: CANARY_DUMMY`, `_2: CANARY_DUMMY_MULTI`, values `***`; slots 3–8 unused and empty. Smoke printed `CANARY_DUMMY=***`, then `CANARY_DUMMY_MULTI=***` and `***` (both lines of the multi-line value masked). Dan's leak search for the first 8 characters of each value found nothing; no bare 16–32-character hex token appears in the log either. Rollback target `d3f5a655…` (R2), deployed `cfb00c86-d7c4-4c72-89e7-1bab47aecdf5`, smoke `GET / -> 200 canary run-46550902546`, rollback and issue skipped, one Deployment (8183072082). Live = R3. |
 | R4 | 46658392506 | 2026-12-01 | ✅ pass (red on purpose) | 5 (fail path), part of 6 | Slots 1–2 `***`, slot 3 named `CANARY_NOT_SET` and empty. Smoke step: `SMOKE_SECRET_3 (for CANARY_NOT_SET) is empty. … in the 'canary' environment.`, exit 1, before the smoke command ran. Rollback target `cfb00c86…` (R3), deployed `2e46aee7…`, then `Rolled back to cfb00c86… and verified it is serving 100% (attempt 1)`; `ROLLBACK_RESULT: verified`. Issue #2 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 4fe6086`, labels `deploy-failed`, `canary`, no assignee, body lists deploy success / smoke failure / rollback verified. Deployment 8197169536 ended `failure`. Summary skipped: by design (`if: success()` since v1.0, it reports a successful deploy; the issue carries the failure). Live = R3. |
 | R5 | 46662364845 | 2026-12-01 | ✅ pass (red on purpose) | 6 (smoke `exit 1`), 10 (assignee) | Rollback target `cfb00c86…` (R3), deployed `c93278df…`, smoke `GET / -> 200 canary run-46662364845` then exit 1. `Rolled back to cfb00c86… and verified it is serving 100% (attempt 1)`; `SMOKE_OUTCOME: failure`, `ROLLBACK_RESULT: verified`. Issue #3 `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary 4fe6086`, labels `deploy-failed`, `canary`, **assigned HelpOnTheWay-bit**. Deployment 8197715446 `failure`. Phone notified (Dan confirmed). Live = R3. |
+| R6 | 46663156108 | 2026-12-01 | ✗ **false green** | 6 (500) not proven | The deploy used `--var CANARY_MODE:broken` and made version `524c5a26-2693-495e-a01f-15debb2b2550`, read back as deployed. After the 15 s wait, smoke got `GET / -> 200 canary run-46550902546`: R3's version, still served by the edge, not the new one. Smoke passed, so there was no rollback and no issue. Afterwards the URL served `broken on purpose` with HTTP 500, so a bad version is **live**. Cause: `canary-smoke.mjs` accepts any `canary …` body, so it cannot tell the old version from the new, and 15 s was not enough propagation this time (R2, R3 and R5 saw their own version at 15 s). See "R6 false green" below. |
 
 **R1 evidence:**
 
@@ -377,6 +378,20 @@ Not errors:
 
 - **Wrangler warning:** "Multiple environments are defined…", because the main Worker deploys without `--env=""`.
 - **No screenshots:** `deploy-smoke-screenshots` uploaded nothing, because `canary-smoke.mjs` writes none.
+
+**R6 false green (2026-12-01).** The smoke test ran against the previous
+version because the new one had not reached the edge yet, so a Worker that
+returns 500 stayed live with a green run.
+
+- **Canary side.** `canary-smoke.mjs` must require its own version, `canary
+  run-$GITHUB_RUN_ID`. It retries while the body is an older `canary run-…`,
+  fails at once on any non-200, and fails after a deadline.
+- **Pipeline side.** The same gap exists for real callers: a smoke test that
+  cannot tell old from new can pass during propagation, which leaves a bad
+  version live with nothing to roll back. v1.0.3 had it too, so it is not a
+  regression. Dan decides whether v1.2.0 addresses it (see the run report).
+- **Before re-running R6,** restore a good live version. Otherwise "Record"
+  takes the broken version as the rollback target.
 
 ---
 
