@@ -4,13 +4,13 @@ Releases are tags (`vX.Y.Z`, never moved). The `v1` tag is moved only by
 hand and is **not** moved to v1.2.0. Earlier releases are described in their
 tag and PR (#1–#4).
 
-## v1.2.0 — deploy workflow (unreleased draft)
+## v1.2.0 — deploy workflow (2026-12-01)
 
 Only `deploy-cloudflare.yml` changes, plus a new `scripts/deployed-version.mjs`.
 `ci-opennext.yml`, `reviewer.yml` and `risk-gate.yml` and their job names are
 unchanged. Design: bible-in-song `docs/plans/release-yml-design.md`, section 3.
 
-**Not yet run anywhere.** Tag only after every canary scenario below passes.
+**Proven on a canary:** docs/canary-v1.2.0.md (pass 2, candidate `51037bc`).
 
 ### Fixed
 

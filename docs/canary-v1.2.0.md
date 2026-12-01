@@ -436,8 +436,10 @@ not evidence for the tag. Order:
 
 #### Pass 2 summary (candidate `51037bc`, canary `63a00e1`)
 
-Since `51037bc`, only `CHANGELOG.md` and this plan have changed
-(`git diff --stat 51037bc HEAD`), so the runs below test the workflow and
+Since `51037bc`, only `CHANGELOG.md`, this plan, and two comment lines in
+the header of `deploy-cloudflare.yml` ("NOT YET RUN ANYWHERE" replaced) have
+changed. `git diff 51037bc -- .github` shows only `#` lines, and the workflow
+parses to the identical YAML. So the runs below test the workflow and the
 scripts that get tagged.
 
 | Check | Run(s), pass 2 | Result |
@@ -697,19 +699,46 @@ because dev-pipeline is public.
 
 ## 5. Cleanup (Dan, after the results are written up)
 
-1. **Write the results down first**: run links and pass/fail per check, in
-   the v1.2.0 PR description. Deleting the repo deletes its run logs.
-2. **Delete the Workers**, using the canary token in Dan's own terminal (it can
-   delete what it deployed):
-   `npx wrangler delete --name dp-canary-v120`, then the same for
-   `dp-canary-v120-first`. Check that `dp-canary-v120-nofirst` does not exist.
-   Confirm each with `npx wrangler deployments list --name <name>`, which
-   should report that the Worker is not found.
-3. **Delete the token** in the Cloudflare dashboard (API Tokens → delete).
-   Don't rely on its 7-day expiry.
-4. **Archive, then delete the repo**:
-   `gh repo archive HelpOnTheWay-bit/deploy-canary` keeps the logs read-only while
-   v1.2.0 is reviewed. Then `gh repo delete HelpOnTheWay-bit/deploy-canary` (needs
-   the `delete_repo` scope) once v1.2.0 is tagged. The environment, its
-   secrets, the issues and the labels go with it.
-5. `release/v1.2.0` stays until its PR merges. It is not canary debris.
+**Keep the canary as a reusable kit.** The repo
+`HelpOnTheWay-bit/deploy-canary`, its `canary` environment (branches: `main`),
+the dummy secrets `CANARY_DUMMY` and `CANARY_DUMMY_MULTI`, the labels and the
+run logs all stay. They are the results record and the starting point for the
+next release's canary. Remove only the credential, and optionally the Workers.
+
+1. **Results are already written down** in "Results" and "Pass 2 summary"
+   in section 1. The run logs stay in the kept repo.
+2. **Optional: delete the Workers** by hand in the Cloudflare dashboard
+   (Workers & Pages → each Worker → Settings → Delete): `dp-canary-v120` and
+   `dp-canary-v120-first`. `dp-canary-v120-nofirst` was never created (R19).
+   Do this before deleting the token, or do it in the dashboard, because the
+   token is the only credential that the canary runs use. Keeping them costs
+   nothing. The next canary can deploy over them, but then needs
+   `first_deploy` only on fresh names.
+3. **Delete the token in Cloudflare** (My Profile → API Tokens → `deploy-canary
+   v1.2.0` → Delete). Don't rely on its 7-day expiry.
+4. **Delete the GitHub copy of the token** (the environment secret only):
+
+   ```powershell
+   gh secret delete CLOUDFLARE_API_TOKEN --env canary --repo HelpOnTheWay-bit/deploy-canary
+   gh secret list --env canary --repo HelpOnTheWay-bit/deploy-canary
+   ```
+
+   The list should show only `CANARY_DUMMY` and `CANARY_DUMMY_MULTI`.
+5. **Close the test issues** #1–#17. All of them are expected canary
+   output, including the duplicate #14:
+
+   ```powershell
+   1..17 | ForEach-Object { gh issue close $_ --repo HelpOnTheWay-bit/deploy-canary --reason "not planned" --comment "Expected output of the dev-pipeline v1.2.0 canary (docs/canary-v1.2.0.md)." }
+   gh issue list --repo HelpOnTheWay-bit/deploy-canary --state open
+   ```
+
+6. **Next time** (a later release):
+   - Create a new 7-day canary token with the same scopes, and store it with
+     `gh secret set CLOUDFLARE_API_TOKEN --env canary`.
+   - Re-pin both canary workflows with "Re-running after a fix" (section 2).
+   - Start with a good run (R0) if the Workers were kept.
+   - `$dummy`, `$m1` and `$m2` are gone with this PowerShell window, so the
+     R3 leak search needs fresh dummy values: set them again (section 2,
+     step 8).
+7. `release/v1.2.0` stays on the remote. `main` and the tag point at its
+   final commit.

@@ -24,8 +24,8 @@ name: deploy-cloudflare
 # Every new v1.2.0 input left unset behaves as v1.0.3, except the rollback
 # fixes. See CHANGELOG.md.
 #
-# NOT YET RUN ANYWHERE. Prove it on a canary repo first (CHANGELOG.md,
-# v1.2.0), then on a staging Worker (docs/staging-checklist.md).
+# Proven on a canary repo (docs/canary-v1.2.0.md, pass 2). Prove each caller
+# on a staging Worker before production (docs/staging-checklist.md).
 
 on:
   workflow_call:
