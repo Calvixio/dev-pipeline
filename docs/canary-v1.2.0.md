@@ -411,7 +411,7 @@ not evidence for the tag. Order:
 
 | Run | Run ID | Date (UTC) | Result | Checks | Evidence |
 |---|---|---|---|---|---|
-| R0 | | | | recovery | |
+| R0 | 46675570108 | 2026-12-01 | ✅ pass | recovery | Candidate `51037bc` (canary `63a00e1`), `uses:` and `pipeline_ref` both at it. `first_deploy: false`. Rollback target `524c5a26…` (R6's broken version, as expected). Deployed `bd6e84c9-07d8-485c-811a-f7370aab5674`. Smoke env `DEPLOYED_VERSION_ID: bd6e84c9…`; first poll matched: `GET / -> 200 canary run-46675570108 (version bd6e84c9…)`, **no `waiting for` lines** (the new version already answered after the 15 s delay), so the wait loop itself is still proven only locally. Live: HTTP 200, `x-version-id: bd6e84c9…`, `canary run-46675570108`. |
 
 #### Pass 1: candidate `8673719` (canary commit `4fe6086`). Stopped at R6
 
