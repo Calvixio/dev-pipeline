@@ -304,8 +304,8 @@ that is serving.
 | R9 | `canary`: smoke-fail, **first**, **first_deploy ✓** | 9 | Record warns "no rollback target", the deploy goes ahead, smoke fails. `rollback_result` is `impossible (no previous version recorded)`, and the issue says "No previous version to roll back to" with no `ROLLBACK FAILED:` prefix. The `-first` host serves R9's version. |
 | R10 | `canary`: good, **first**, **first_deploy ✓** | 9 | Record warns "first_deploy is true but … is already live" and uses R9's version as the rollback target. Smoke passes. |
 | R11 | `canary`: smoke-fail, assignee **ghost** | 11 | Warning "retrying without them". The issue still opens, without the assignee or labels. Rollback `verified`. |
-| R12 | `canary`: playwright | 12 | "Find the repo's Playwright version" prints 1.64.1. The cache **misses** and `playwright install --with-deps chromium` runs **before** Deploy. Smoke passes. |
-| R13 | `canary`: playwright | 12 | The cache **hits** and only `install-deps` runs. |
+| R12 | `canary`: playwright | 12 | "Find the repo's Playwright version" prints 1.64.1. The cache **hits**, because R1 already saved it (R1 showed the miss and `install --with-deps chromium` before Deploy). Only `install-deps` runs, still before Deploy. `npx playwright test` passes. |
+| R13 | `canary`: playwright | 12 | Same as R12: the cache hits and only `install-deps` runs. Optional, since R1 and R12 together cover check 12. |
 | R14 | `canary`: artifacts | 13 | Artifact `deploy-smoke-report` holds `playwright-report/` only, with no `trace.zip`. The Artifacts list shows expiry in 7 days. |
 | R15 | `canary`: artifacts-trace | 13 | Red at "Check ref and inputs" ("must not name traces…"), before checkout. Nothing deployed (live unchanged). An issue opens with the deploy step `skipped`. |
 | R16 | `canary`: slow. **Press Cancel** while "Smoke test" sleeps. | 14 | Roll back runs (`verified`) and an issue opens. If GitHub skips them on cancel, record that, and the CHANGELOG line about cancelled runs must change before tagging. Live = previous version. |
@@ -347,6 +347,32 @@ Item 4 was then redesigned before R3 (`9cd9740`). The same docs mean that
 looking up a secret by name only finds secrets the caller passed. So smoke
 secrets now travel in declared slots `SMOKE_SECRET_1..8`, which the caller
 fills by name.
+
+### Results
+
+Candidate `8673719` (canary commit `4fe6086`). Each row was checked from the
+run log, the Deployments API and the live URL, read-only.
+
+| Run | Run ID | Date (UTC) | Result | Checks | Evidence |
+|---|---|---|---|---|---|
+| R1 (1st try) | 46527849503 | 2026-11-30 | ✗ fixed | — | Token not passed, plus the smoke template error. Fixed in `68930ee` and `c9e5f8d`. Issue #1 is from this run. |
+| R1 | 46541625733 | 2026-12-01 | ✅ pass | 1, 15; part of 4 and 12 | See below. |
+
+**R1 evidence:**
+
+- **Check 1:** The token and both dummies are `canary` environment secrets only. The repository secret list is empty, and the environment allows only `main`. "Require the Cloudflare token" passed. Deployment 8181927336 (`canary`, `4fe6086`) went to `success` with the Worker URL.
+- **Check 15:** Preflight printed `preflight sees token: unset`.
+- **First deploy:** `deployments status` returned 10007 (no Worker), and Record warned "first_deploy is true: deploying with no rollback target".
+- **Deploy and smoke:** The deploy made version `b80741d5-30cf-4493-b5cc-1275a46b124f`, and "Read deployed version" read the same ID. Smoke printed `GET / -> 200 canary run-46541625733`, and Roll back and Open an issue were skipped.
+- **Outputs:** `version_id`, `rollback_result` and `smoke_outcome` were set. `previous_version_id` was empty, as expected for a first deploy, so check 4 still needs R2.
+- **Slots:** All 8 were `DEV_PIPELINE_UNUSED_SLOT` with empty values. Nothing was exported, and `c9e5f8d` held.
+- **Check 12, partly:** The canary's `package.json` has `@playwright/test`, so every `smoke_command` run installs the repo's browsers. R1 printed `Repo Playwright 1.64.1`. The cache missed, and `install --with-deps chromium` ran before Deploy. Cache `playwright-Linux-1.64.1-chromium` was then saved, so R12 and R13 now expect a cache **hit** (see their rows).
+- **Live:** The URL serves `canary run-46541625733`.
+
+Not errors:
+
+- **Wrangler warning:** "Multiple environments are defined…", because the main Worker deploys without `--env=""`.
+- **No screenshots:** `deploy-smoke-screenshots` uploaded nothing, because `canary-smoke.mjs` writes none.
 
 ---
 
@@ -485,8 +511,7 @@ verify.
 |---|---|---|
 | R2–R11, R14, R17 (deploy or stop early) | 1–2 min | ~20 |
 | R1, R9, R10 (60 s first-deploy delay) | 2–3 min | ~8 |
-| R12 (cold Playwright browsers + OS deps) | ~4 min | 4 |
-| R13 (cached browsers, OS deps only) | ~3 min | 3 |
+| R12, R13 (cached browsers, OS deps only; R1 took the cold install) | ~3 min | 6 |
 | R15, R18, R19, R20 (fail before deploy) | 1 min | 4 |
 | R16 (cancel during a 5-min sleep, then rollback) | 2–6 min | ~6 |
 | **Whole canary, one pass** | | **~45 min** |
