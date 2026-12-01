@@ -358,6 +358,7 @@ run log, the Deployments API and the live URL, read-only.
 | R1 (1st try) | 46527849503 | 2026-11-30 | ✗ fixed | — | Token not passed, plus the smoke template error. Fixed in `68930ee` and `c9e5f8d`. Issue #1 is from this run. |
 | R1 | 46541625733 | 2026-12-01 | ✅ pass | 1, 15; part of 4 and 12 | See below. |
 | R2 | 46542702714 | 2026-12-01 | ✅ pass | 1, 4 | `first_deploy: false`, delay 15 s. Record printed `Rollback target: b80741d5…` (R1's version). Deployed `d3f5a655-68ad-4a1a-9b01-dfdee0cc8edd`, read back the same. Smoke `GET / -> 200 canary run-46542702714`. Roll back and issue skipped. Outputs `version_id`, `previous_version_id`, `rollback_result` (skipped rollback ⇒ `not attempted`) and `smoke_outcome` set. Exactly one new Deployment, 8182056633 (`canary`). Playwright cache **hit**, `install-deps` only. No new issue. Live = R2. |
+| R3 | 46550902546 | 2026-12-01 | ✅ pass | 5 (pass path) | Environment-only secrets reached the smoke step through slots 1–2: env shows `SMOKE_SECRET_NAME_1: CANARY_DUMMY`, `_2: CANARY_DUMMY_MULTI`, values `***`; slots 3–8 unused and empty. Smoke printed `CANARY_DUMMY=***`, then `CANARY_DUMMY_MULTI=***` and `***` (both lines of the multi-line value masked). Dan's leak search for the first 8 characters of each value found nothing; no bare 16–32-character hex token appears in the log either. Rollback target `d3f5a655…` (R2), deployed `cfb00c86-d7c4-4c72-89e7-1bab47aecdf5`, smoke `GET / -> 200 canary run-46550902546`, rollback and issue skipped, one Deployment (8183072082). Live = R3. |
 
 **R1 evidence:**
 
