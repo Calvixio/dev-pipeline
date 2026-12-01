@@ -1,6 +1,6 @@
 # Canary plan for v1.2.0 (`deploy-cloudflare.yml`)
 
-**Status: plan only.** Nothing here has been created or run. Creating the
+**Status: running.** See "Results" in section 1. Creating the
 repo, the token, the Worker and the secrets is **Ask first**, and Dan does
 each of those steps by hand (section 2). The checks are numbered as in
 `CHANGELOG.md` → v1.2.0 → "Canary checks before tagging".
@@ -39,16 +39,22 @@ HelpOnTheWay-bit/deploy-canary   (private; scaffolded at C:\Users\Lily\Documents
 
 It serves a version string, or HTTP 500 when deployed with
 `CANARY_MODE=broken`. Both values are set per deploy with `wrangler deploy --var`.
+Every response carries `x-version-id`, the Worker version ID from the
+`CF_VERSION_METADATA` binding, so the smoke test can wait for the new
+version (added after R6).
 
 ```js
 export default {
   async fetch(request, env) {
+    // Every response, broken or not, names the version that served it.
+    const headers = {
+      "content-type": "text/plain; charset=utf-8",
+      "x-version-id": env.CF_VERSION_METADATA.id,
+    };
     if (env.CANARY_MODE === "broken") {
-      return new Response("broken on purpose\n", { status: 500 });
+      return new Response("broken on purpose\n", { status: 500, headers });
     }
-    return new Response(`canary ${env.CANARY_VERSION}\n`, {
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+    return new Response(`canary ${env.CANARY_VERSION}\n`, { headers });
   },
 };
 ```
@@ -64,17 +70,22 @@ export default {
   "workers_dev": true,
   "preview_urls": false,
   "vars": { "CANARY_MODE": "ok", "CANARY_VERSION": "unset" },
+  // The Worker's own version ID, sent as x-version-id so the smoke test can
+  // wait for the new version (dev-pipeline README).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "env": {
-    // vars are not inherited by environments, so each repeats them.
+    // vars and bindings are not inherited by environments, so each repeats them.
     "first": {
       "name": "dp-canary-v120-first",
       "workers_dev": true,
-      "vars": { "CANARY_MODE": "ok", "CANARY_VERSION": "unset" }
+      "vars": { "CANARY_MODE": "ok", "CANARY_VERSION": "unset" },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" }
     },
     "nofirst": {
       "name": "dp-canary-v120-nofirst",
       "workers_dev": true,
-      "vars": { "CANARY_MODE": "ok", "CANARY_VERSION": "unset" }
+      "vars": { "CANARY_MODE": "ok", "CANARY_VERSION": "unset" },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" }
     }
   }
 }
@@ -110,7 +121,10 @@ test-results/
 ### `canary-smoke.mjs`
 
 This is the smoke command for every scenario except the Playwright ones. It
-takes the scenario name as its only argument.
+takes the scenario name as its only argument. It first waits, polling every
+5 s for up to 120 s, until `x-version-id` equals `DEPLOYED_VERSION_ID`. Only
+then does it judge the status and body, so it never passes against the
+previous version (R6).
 
 ```js
 // Smoke test for the v1.2.0 canary. BASE_URL comes from deploy-cloudflare.
@@ -128,9 +142,25 @@ if (scenario === "slow") {
   await new Promise((r) => setTimeout(r, 300_000));
 }
 
-const res = await fetch(`${base}/`);
-const body = await res.text();
-console.log(`GET / -> ${res.status} ${body.trim()}`);
+// Wait until the new version answers: the edge can keep serving the previous
+// one after the deploy (R6). Judge only a response from DEPLOYED_VERSION_ID.
+const want = process.env.DEPLOYED_VERSION_ID;
+if (!want) { console.error("DEPLOYED_VERSION_ID is not set"); process.exit(1); }
+const deadline = Date.now() + 120_000;
+let res, body;
+for (;;) {
+  res = await fetch(`${base}/`, { cache: "no-store" });
+  body = await res.text();
+  const got = res.headers.get("x-version-id") ?? "(none)";
+  if (got === want) break;
+  console.log(`GET / -> ${res.status} from version ${got}, waiting for ${want}`);
+  if (Date.now() > deadline) {
+    console.error(`The new version ${want} was not served within 120 s.`);
+    process.exit(1);
+  }
+  await new Promise((r) => setTimeout(r, 5_000));
+}
+console.log(`GET / -> ${res.status} ${body.trim()} (version ${want})`);
 if (res.status !== 200 || !body.startsWith("canary ")) process.exit(1);
 if (scenario === "smoke-fail") {
   console.log("smoke-fail: failing on purpose");
@@ -293,12 +323,12 @@ that is serving.
 
 | Run | Workflow and inputs | Checks | Look at |
 |---|---|---|---|
-| R1 | `canary`: good, main, **first_deploy ✓** | 1, 15 (no token) | Job page shows environment `canary` with the URL. Preflight log prints `token: unset`. Record warns "no rollback target". Smoke passes. Live = R1. |
+| R1 | `canary`: good, main, **first_deploy ✓** (pass 2: ✗) | 1, 15 (no token) | Job page shows environment `canary` with the URL. Preflight log prints `token: unset`. Record warns "no rollback target" (pass 2: prints R0's version as the rollback target). Smoke waits for its own `x-version-id`, then passes. Live = R1. |
 | R2 | `canary`: good, main | 1, 4 | Summary shows new and previous version (R1's). Outputs: `previous_version_id` set, `rollback_result` `not attempted`, `smoke_outcome` `success`. Exactly **one** new `canary` Deployment for the run. Live = R2. |
 | R3 | `canary`: mask | 5 | The caller passes the environment-only secrets `CANARY_DUMMY` and `CANARY_DUMMY_MULTI` in slots `SMOKE_SECRET_1`/`2`. The smoke log shows `CANARY_DUMMY=***`, and every line of `CANARY_DUMMY_MULTI` as `***`. Download the log and search for the first characters of each value in your own window. There must be no match. This proves that environment-only secrets passed by name in slots reach the smoke step. Smoke passes. Live = R3. |
 | R4 | `canary`: mask-missing | 5 | Slots 1–2 are masked as in R3. It then fails with "SMOKE_SECRET_3 (for CANARY_NOT_SET) is empty", because slot 3 comes from a secret that was never created. Rollback runs, `verified`. Live = R3's version. |
 | R5 | `canary`: smoke-fail, assignee HelpOnTheWay-bit | 6 | `smoke_outcome` `failure`, rollback `verified`, run red. Issue titled `Deploy failed (canary): HelpOnTheWay-bit/deploy-canary <sha7>`, labels `deploy-failed` and `canary` (created on first use), assigned, and your phone notifies. Live = R3's version. |
-| R6 | `canary`: worker-500, assignee HelpOnTheWay-bit | 6 | Same as R5, with a real HTTP 500 caught by the smoke test. Live is back to R3's version, not `broken on purpose`. `npx wrangler deployments status` lists R3's version at 100%. |
+| R6 | `canary`: worker-500, assignee HelpOnTheWay-bit | 6 | Same as R5, with a real HTTP 500 caught by the smoke test. The smoke log may show `… from version <old>, waiting for <new>` lines, then must show `GET / -> 500 broken on purpose (version <new>)`. Rollback is `verified`. Live is back to R3's version, not `broken on purpose`. `npx wrangler deployments status` lists R3's version at 100%. |
 | R7 | `canary`: deploy-then-fail | 7 | The Deploy step is red **after** wrangler uploaded and deployed. "Read deployed version" and smoke are skipped. Roll back runs and reports `verified` (this is the v1.0.3 gap). Live = R3's version. |
 | R8 | `canary`: deploy-fail-early | 8 | Deploy red immediately. Roll back reports `not needed`. Live = R3's version. |
 | R9 | `canary`: smoke-fail, **first**, **first_deploy ✓** | 9 | Record warns "no rollback target", the deploy goes ahead, smoke fails. `rollback_result` is `impossible (no previous version recorded)`, and the issue says "No previous version to roll back to" with no `ROLLBACK FAILED:` prefix. The `-first` host serves R9's version. |
@@ -328,7 +358,9 @@ apart, then wrote `rollback_result=ROLLBACK UNVERIFIED` and exited 1. The
 issue step then titled the issue `ROLLBACK FAILED: Deploy failed (canary): …`.
 The same stubs also gave the expected `verified` (on the second verify
 read), `ROLLBACK FAILED`, `not needed` and `impossible` results. If
-`deploy-cloudflare.yml` changes, run the test again.
+`deploy-cloudflare.yml` changes, run the test again. (At `803d57d` the Roll
+back, Record, Parse and Open an issue steps are byte-identical to the tested
+ones; only the smoke step changed.)
 
 If any run behaves differently from its row: stop, fix on `release/v1.2.0`,
 and repeat from R1 with the new SHA. Dan pushes, then runs "Re-running
@@ -350,8 +382,38 @@ fills by name.
 
 ### Results
 
-Candidate `8673719` (canary commit `4fe6086`). Each row was checked from the
-run log, the Deployments API and the live URL, read-only.
+Each row was checked read-only from the run log, the Deployments API and the
+live URL.
+
+#### Pass 2: candidate after `803d57d` (DEPLOYED_VERSION_ID). Restart from R1
+
+`803d57d` changes the workflow, so every check runs again on the new SHA:
+the pushed head of `release/v1.2.0`. Pass 1's results below are history,
+not evidence for the tag. Order:
+
+1. **Push and re-pin.** Dan pushes `release/v1.2.0` and the canary clone
+   (Worker header plus waiting smoke test), then runs "Re-running after a
+   fix" (section 2). That block re-pins both canary workflows and dispatches
+   **R0**.
+2. **R0, recovery (not a check).** `canary`: good, main, first_deploy ✗.
+   The live version is R6's broken `524c5a26`, so R0's Record takes it as
+   the rollback target. That matters only if R0 fails, so R0 must pass:
+   - smoke waits for R0's `x-version-id`, then gets 200;
+   - the URL serves `canary run-<R0>`;
+   - `curl -sI` shows `x-version-id`.
+
+   R0 also proves the new header on a real deploy. If R0 fails, stop: the
+   rollback would restore the broken version.
+3. **R1 to R20 in table order.** R1 now runs with **first_deploy ✗**: the
+   Worker already exists, and the first-deploy path is still covered by
+   R9/R10 on the `-first` Worker. Rows that say "Live = R3's version" refer
+   to pass 2's R3.
+
+| Run | Run ID | Date (UTC) | Result | Checks | Evidence |
+|---|---|---|---|---|---|
+| R0 | | | | recovery | |
+
+#### Pass 1: candidate `8673719` (canary commit `4fe6086`). Stopped at R6
 
 | Run | Run ID | Date (UTC) | Result | Checks | Evidence |
 |---|---|---|---|---|---|
@@ -383,15 +445,28 @@ Not errors:
 version because the new one had not reached the edge yet, so a Worker that
 returns 500 stayed live with a green run.
 
-- **Canary side.** `canary-smoke.mjs` must require its own version, `canary
-  run-$GITHUB_RUN_ID`. It retries while the body is an older `canary run-…`,
-  fails at once on any non-200, and fails after a deadline.
-- **Pipeline side.** The same gap exists for real callers: a smoke test that
-  cannot tell old from new can pass during propagation, which leaves a bad
-  version live with nothing to roll back. v1.0.3 had it too, so it is not a
-  regression. Dan decides whether v1.2.0 addresses it (see the run report).
-- **Before re-running R6,** restore a good live version. Otherwise "Record"
-  takes the broken version as the rollback target.
+- **Pipeline (decision (b), `803d57d`).** `smoke_command` now gets
+  `DEPLOYED_VERSION_ID`. The README and CHANGELOG document the pattern: the
+  app sends `x-version-id` from `CF_VERSION_METADATA`, and the test waits,
+  with a deadline, until it equals `DEPLOYED_VERSION_ID` before judging.
+  v1.0.3 had the same gap.
+- **Canary.** The Worker has the `version_metadata` binding in all three
+  targets and sends `x-version-id` on every response, including the 500.
+  `canary-smoke.mjs` waits for that header to equal `DEPLOYED_VERSION_ID`
+  (120 s deadline, 5 s poll), then judges the status and body as before.
+- **Restart from R1** on the new SHA, after the R0 recovery run, so the
+  rollback target is not the broken `524c5a26` (see "Pass 2" above).
+- **Local proof (2026-12-01).** Each case is `canary-smoke.mjs` against a
+  local fake edge:
+  - Two old responses, then the new version's 200: passes.
+  - Two old responses, then the new version's 500 (the R6 case): fails on
+    the 500.
+  - `smoke-fail`: fails.
+  - `DEPLOYED_VERSION_ID` unset: fails.
+  - The new version never served: fails after 122 s.
+
+  `wrangler deploy --dry-run` lists `env.CF_VERSION_METADATA` for the main,
+  `first` and `nofirst` targets.
 
 ---
 
@@ -486,7 +561,7 @@ Get-ChildItem .github\workflows\*.yml | ForEach-Object { (Get-Content -Raw $_.Fu
 if (Select-String -Path .github\workflows\*.yml -Pattern $old -SimpleMatch -Quiet) { throw 'Old SHA still present' }
 git commit -am "Call dev-pipeline v1.2.0 candidate $sha"
 git push
-gh workflow run canary.yml --repo HelpOnTheWay-bit/deploy-canary --ref main -f scenario=good -f worker=main -f first_deploy=true -f assignee=none -f old_pipeline_ref=false
+gh workflow run canary.yml --repo HelpOnTheWay-bit/deploy-canary --ref main -f scenario=good -f worker=main -f first_deploy=false -f assignee=none -f old_pipeline_ref=false
 gh run watch --repo HelpOnTheWay-bit/deploy-canary
 ```
 
