@@ -92,7 +92,7 @@ Tags after the checks:
 
 ## Releasing a new version
 
-1. Merge the change to `main` through a PR as usual.
+1. Dan merges the change to `main` through a PR as usual.
 2. Tag the merged commit with the next release (an admin, or anyone with write):
    `git tag -a v1.0.1 -m "v1.0.1: <summary>" <sha> && git push origin v1.0.1`
 3. Move `v1` (admin only once the ruleset is on):

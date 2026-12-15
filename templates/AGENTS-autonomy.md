@@ -6,13 +6,18 @@
 
 autonomy: off   <!-- change to `autonomy: on` only when every box below is ticked -->
 
-When this file says `autonomy: on`, agents may create branches and PRs,
-rebase, merge once every required check passes on the final up-to-date
-commit, deploy through the pipeline, and roll back, without asking. They
-notify Dan in one line after each merge, deploy or rollback. Anything a
-rollback can't undo (production migrations, schema/RLS/auth, production
-data, secrets, billing, the pipeline itself, force-pushes) is still
-**Ask first**. The full rules live in `~/.claude/CLAUDE.md`.
+**Agents author, Dan merges, whatever the autonomy setting.** No agent,
+workflow, bot or runner may approve a PR, enable auto-merge on one, or merge
+one, and none may bypass branch protection (no `--admin`). Prepare the PR,
+tell Dan it is ready once every required check passes on the final
+up-to-date commit, and stop.
+
+When this file says `autonomy: on`, agents may create branches and PRs and
+rebase without asking, and after Dan merges, the pipeline deploys and, if
+needed, rolls back without asking. Agents notify Dan in one line after each
+deploy or rollback. Anything a rollback can't undo (production migrations,
+schema/RLS/auth, production data, secrets, billing, the pipeline itself,
+force-pushes) is still **Ask first**. The full rules live in `~/.claude/CLAUDE.md`.
 
 ### Prerequisites (all must be true before `autonomy: on`)
 

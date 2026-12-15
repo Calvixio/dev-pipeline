@@ -52,7 +52,7 @@ canary repo and Worker (see `CHANGELOG.md`, v1.2.0).
    test from `main` (dispatch-only first).
 2. Good deploy: the job summary shows the version ID, the previous version
    and the URL; smoke passes; the run shows one `staging` Deployment.
-3. Bad deploy: merge a commit that makes `/` return 500 (or throws behind
+3. Bad deploy: Dan merges a commit that makes `/` return 500 (or throws behind
    the gate, if the smoke test reaches past it). Expect: smoke fails,
    `wrangler rollback` to the previous version, the rollback is
    **verified**, the job fails, a `Deploy failed (staging): <repo> <sha7>`
