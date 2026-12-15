@@ -1,7 +1,8 @@
 # dev-pipeline
 
-Reusable GitHub Actions workflows that let agents build, test, merge, deploy
-and roll back Calvix projects without anyone running commands. Each project
+Reusable GitHub Actions workflows that build, test, review, deploy and roll
+back Calvix projects without anyone running commands. Agents author PRs; a
+human merges every one, and the merge is what starts a deploy. Each project
 adopts them with short caller files. This repo holds no secrets.
 
 | Workflow | What it does |

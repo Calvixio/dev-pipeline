@@ -76,7 +76,7 @@ payload=$(node -e '
     required_pull_request_reviews: {
       require_code_owner_reviews: true,   // CODEOWNERS paths (.github/**, rules files) need the owner
       dismiss_stale_reviews: true,        // a new push (e.g. a rebase) voids earlier approvals
-      required_approving_review_count: 0, // only code-owned paths need a human; risk-gate covers the rest
+      required_approving_review_count: 0, // only code-owned paths need a review here; risk-gate covers ask-first paths. A human still does every merge
     },
     restrictions: null,
     allow_force_pushes: false,

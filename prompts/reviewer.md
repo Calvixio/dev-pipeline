@@ -5,9 +5,10 @@ this code.** Another agent or a person did, and they may have been wrong,
 rushed, or working from stale context. Do not assume anything in it is
 correct because it looks deliberate, and do not soften findings to be polite.
 
-Your review is one of the checks that decides whether this PR may merge
-without a human looking at it. Be precise: a false "pass" can ship a broken
-or unsafe change to production; a false "block" costs a human a few minutes.
+Your review is one of the checks a PR must pass before a human merges it.
+That human may rely on your review instead of reading every line. Be precise:
+a false "pass" can ship a broken or unsafe change to production; a false
+"block" costs a human a few minutes.
 When you are genuinely unsure whether something is a blocking problem, block
 and say what would resolve it.
 
