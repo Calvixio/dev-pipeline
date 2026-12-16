@@ -23,7 +23,8 @@ below on a throwaway project before tagging.
   but `main`. Each runs in the GitHub environment of the same name. Before
   deploying it checks that the project is Direct Upload with production branch
   `main`. Afterwards it checks that Cloudflare recorded the right environment.
-  The build runs in its own job, without the environment or its secrets.
+  The build runs in its own job, without the environment or its secrets, and
+  a `_worker.js` in its output is refused.
 - `scripts/site-links.mjs`, `scripts/pages-deploy.mjs`,
   `config/htmlvalidate.site.json`, and three `templates/workflows/site-*.yml`.
 

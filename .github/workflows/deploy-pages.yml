@@ -240,6 +240,16 @@ jobs:
           name: site-${{ inputs.target }}
           path: ${{ inputs.output_directory }}
 
+      # wrangler deploys a _worker.js (file or directory) in place of
+      # functions/, with the site's runtime secrets. Checked here, not in the
+      # build job, where the build could get round it.
+      - name: Refuse a Worker from the build
+        run: |
+          if [ -e "$OUTPUT_DIR/_worker.js" ] || [ -L "$OUTPUT_DIR/_worker.js" ]; then
+            echo "::error::$OUTPUT_DIR/_worker.js would replace the committed functions/. Not deploying. Put server code in functions/."
+            exit 1
+          fi
+
       # Only so wrangler can bundle packages that functions/ imports.
       - name: Install packages without running their scripts
         if: hashFiles('package.json') != '' && hashFiles('functions/**') != ''

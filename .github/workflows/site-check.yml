@@ -124,6 +124,10 @@ jobs:
             echo "::error::$OUTPUT_DIR/index.html does not exist. Check output_directory, and that the build writes there."
             exit 1
           fi
+          if [ -e "$OUTPUT_DIR/_worker.js" ] || [ -L "$OUTPUT_DIR/_worker.js" ]; then
+            echo "::error::$OUTPUT_DIR/_worker.js would replace the committed functions/, so deploy-pages refuses it. Put server code in functions/."
+            exit 1
+          fi
 
       # Outside the site's project, so it never touches its lockfile.
       - name: Install the checkers
