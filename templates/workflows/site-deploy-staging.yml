@@ -1,0 +1,38 @@
+# Static client sites: copy to .github/workflows/deploy-staging.yml.
+#
+# Every push to main goes to https://staging.<project>.pages.dev. Needs the
+# GitHub environment "staging" (deployment branches: main only) with the
+# secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and the repository
+# variable PAGES_PROJECT_NAME. Until that variable is set, the job is skipped.
+#
+# Pinning: as in site-check.yml.
+
+name: Deploy staging
+
+on:
+  push:
+    branches: [main]
+
+# Never two staging deploys at once; never cancel one halfway.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  staging:
+    if: vars.PAGES_PROJECT_NAME != ''
+    uses: Calvixio/dev-pipeline/.github/workflows/deploy-pages.yml@v1.3.0  # TODO: pin the v1.3.0 commit SHA
+    permissions:
+      contents: read
+    with:
+      pipeline_ref: v1.3.0  # keep equal to the @ref above
+      target: staging
+      project_name: ${{ vars.PAGES_PROJECT_NAME }}
+      output_directory: public
+    # By name, even though both exist only in the environment; unpassed they
+    # are empty. Never `secrets: inherit`.
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -4,6 +4,52 @@ Releases are tags (`vX.Y.Z`, never moved). The `v1` tag is moved only by
 hand and is **not** moved to v1.2.0. Earlier releases are described in their
 tag and PR (#1–#4).
 
+## v1.3.0 — site profile (not tagged yet)
+
+For static client sites on Cloudflare Pages. The existing workflows, their
+inputs and their job names are unchanged. Guide: README, "Site profile".
+
+**Not proven yet.** No run has deployed to a real Pages project. Do the checks
+below on a throwaway project before tagging.
+
+### Added
+
+- **`site-check.yml`**: PR check. `npm ci` and build if `package.json` exists,
+  `html-validate` with the HTML standard's rules, an offline internal link
+  check, and `wrangler pages functions build` if `functions/` exists. No
+  secrets. Check name: `<caller job> / build + html + links + functions`.
+- **`deploy-pages.yml`**: `wrangler pages deploy` to a Direct Upload project.
+  `staging` goes to the `staging` branch alias; `production` refuses any ref
+  but `main`. Each runs in the GitHub environment of the same name. Before
+  deploying it checks that the project is Direct Upload with production branch
+  `main`. Afterwards it checks that Cloudflare recorded the right environment.
+  The build runs in its own job, without the environment or its secrets.
+- `scripts/site-links.mjs`, `scripts/pages-deploy.mjs`,
+  `config/htmlvalidate.site.json`, and three `templates/workflows/site-*.yml`.
+
+### Know before using it
+
+- **Production may not wait for approval.** GitHub has no required reviewers
+  on private repos on Free, Pro or Team. There, `workflow_dispatch` is the
+  only gate.
+- **No smoke test and no automatic rollback**, unlike `deploy-cloudflare.yml`.
+- **`pipeline_ref` still defaults to `v1`**, which does not have these scripts.
+  Both workflows stop early and say so.
+- Direct Upload projects cannot also use Pages Git integration. New sites are
+  created as Direct Upload; existing Git-integrated sites stay as they are
+  until migrated on purpose.
+
+### Checks before tagging
+
+1. Staging: `https://staging.<project>.pages.dev` serves the push, and the live
+   URL does not change.
+2. Production from `main` changes the live URL. From another branch it is
+   refused.
+3. A project with another production branch, and a Git-connected project, are
+   both refused before anything is uploaded.
+4. The token with only *Cloudflare Pages: Edit* is enough for both targets.
+5. A Function answers on staging with the Preview variables.
+
 ## v1.2.0 — deploy workflow (2026-12-01)
 
 Only `deploy-cloudflare.yml` changes, plus a new `scripts/deployed-version.mjs`.

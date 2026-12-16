@@ -1,0 +1,30 @@
+# Static client sites: copy to .github/workflows/site-check.yml.
+#
+# Builds the site if it has a package.json, validates its HTML, checks its
+# internal links and compiles its Pages Functions. Takes no secrets.
+#
+# Pinning: the site profile needs v1.3.0 or later. Use the release's full
+# commit SHA, with pipeline_ref set to the same SHA. Find it with:
+#   git ls-remote https://github.com/Calvixio/dev-pipeline 'refs/tags/v1.3.0^{}'
+
+name: Site check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: site-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  site-check:
+    uses: Calvixio/dev-pipeline/.github/workflows/site-check.yml@v1.3.0  # TODO: pin the v1.3.0 commit SHA
+    permissions:
+      contents: read
+    with:
+      pipeline_ref: v1.3.0  # keep equal to the @ref above
+      output_directory: public  # the directory to publish; same in both deploy callers
+      # has_build: false        # package.json exists but has no build step
