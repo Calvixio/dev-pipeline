@@ -11,8 +11,17 @@ adopts them with short caller files. This repo holds no secrets.
 | `reviewer.yml` | independent Claude review of the diff (read-only, no write token), posted as a PR review; fails on a blocking finding. Flags rebases and hands over the range-diff. |
 | `risk-gate.yml` | classifies the PR from changed **paths only** as `ask-first`, `standard` or `low-risk`; ask-first fails until an approver approves the current head commit. The verdict is the **`risk-gate` commit status** (since v1.0.3): require that, not the job check, because the approval run overwrites it. |
 | `deploy-cloudflare.yml` | deploy on push to main (account pinned), smoke the live URL with `smoke.mjs` or your own command, and on any failure after the deploy starts: `wrangler rollback`, **verify** the old version is live, and open a GitHub issue naming the environment. Runs in a GitHub environment so the token can be an environment secret. Needs **v1.2.0+**; see [Deploy](#deploy-v120). |
+| `site-check.yml` | PR check for static client sites: `npm ci` and build if there is a `package.json`, HTML validation, an offline internal link check, and a compile of any Pages Functions. No secrets. Needs **v1.3.0+**; see [Site profile](#site-profile-v130). |
+| `deploy-pages.yml` | deploys a static site to a Cloudflare Pages Direct Upload project: `staging` to a branch alias, `production` from `main` only. Needs **v1.3.0+**; see [Site profile](#site-profile-v130). |
+
+Two profiles: Next.js apps on Workers use `ci-opennext` and
+`deploy-cloudflare`; static client sites on Pages use `site-check` and
+`deploy-pages`. Both use `reviewer` and `risk-gate`.
 
 ## Adopt it in a project
+
+These steps are for an app. For a static site, see
+[Site profile](#site-profile-v130).
 
 1. Copy `templates/workflows/pr-checks.yml`, `risk-gate.yml` (and later
    `deploy.yml`) into the project's `.github/workflows/`.
@@ -170,6 +179,111 @@ public site, send it only to requests that carry a smoke-test secret.
 
 `smoke_paths` (smoke.mjs) does not do this wait. It relies on
 `smoke_delay_seconds` alone, as before.
+
+## Site profile (v1.3.0)
+
+For static HTML sites, with or without a `package.json` build, and with
+optional Pages Functions in `functions/`. The `v1` tag does not include it:
+pin the v1.3.0 commit SHA and set `pipeline_ref` to the same SHA.
+
+### Call it
+
+Copy `templates/workflows/site-check.yml`, `site-deploy-staging.yml` and
+`site-deploy-production.yml` into the site's `.github/workflows/`, with
+`risk-gate.yml` and the `reviewer` job from `pr-checks.yml` (leave out its `ci`
+job, which is for OpenNext apps).
+
+| Caller | Runs on | Result |
+| --- | --- | --- |
+| `site-check` | pull request | fails on a broken build, invalid HTML, a broken internal link or a Function that does not compile |
+| `deploy-pages`, `target: staging` | push to `main` | `https://staging.<project>.pages.dev` |
+| `deploy-pages`, `target: production` | `workflow_dispatch` | the live site |
+
+`output_directory` must be a subdirectory such as `public` or `dist`. The repo
+root is refused, because Pages would publish the README and `.github/` with the
+site. `functions/` stays at the repo root, outside it.
+
+What `site-check` does not cover: links in CSS or built by JavaScript, the
+site's own absolute URLs, external links, and whether a Function works when it
+runs. `deploy-pages` runs no smoke test and does not roll back. Undo a bad
+production deploy from the project's Deployments list in the Cloudflare
+dashboard.
+
+### Set up a new site
+
+Each step is **Ask first**.
+
+1. **Create the Pages project as Direct Upload**, with production branch
+   `main`:
+   `npx wrangler pages project create <project> --production-branch main`.
+   `deploy-pages` refuses a project with another production branch, because
+   Cloudflare decides production or preview by comparing branch names.
+2. **Create a Cloudflare API token** with one permission, *Account →
+   Cloudflare Pages → Edit*, and *Account Resources* limited to the hosting
+   account. No zone permissions. Cloudflare cannot limit it to one project, so
+   it can deploy **every** Pages site in that account, and the staging token
+   can deploy production too. Treat both alike.
+3. **Create the GitHub environments** `staging` and `production`, each with
+   deployment branches limited to `main` and the secrets
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+4. **Set the repository variable** `PAGES_PROJECT_NAME`. Until then the
+   staging deploy is skipped.
+5. **Set the Functions' own variables** (for example a mail API key) in the
+   Pages project, for both Production and Preview. Staging uses the Preview
+   values, so point its mail at a test inbox.
+6. **Protect `main`**, with the site's checks in place of the defaults:
+
+   ```sh
+   scripts/set-branch-protection.sh OWNER/REPO \
+     --check "site-check / build + html + links + functions" \
+     --check "reviewer / independent review" \
+     --check "reviewer / post review" \
+     --check "risk-gate"
+   ```
+
+### Production approval needs a plan that has it
+
+`deploy-pages` runs production in the GitHub environment `production`. It waits
+for approval only if that environment has **required reviewers**. GitHub's docs
+([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)):
+"If you are on a GitHub Free, GitHub Pro, or GitHub Team plan, required
+reviewers are only available for public repositories."
+
+So in a **private repo on the Team plan, production does not wait**. What is
+left there: only a manual dispatch starts it, the workflow refuses any ref but
+`main`, and the environment's branch limit (available on Team) keeps its
+secrets from other branches. Anyone with write access can start that dispatch.
+
+### Direct Upload or Git integration, not both
+
+A Pages project is one or the other from the day it is created. A Direct
+Upload project cannot later be connected to a Git repository, so switching
+means a new project and moving the domain.
+
+- **New sites** are created as Direct Upload projects and use this profile.
+- **Existing Git-integrated sites stay as they are** until someone migrates
+  them on purpose. `deploy-pages` refuses a Git-connected project. They can
+  still use `site-check`.
+
+### Creating a client repo from a private template in another org
+
+A private template in `Calvixio` can be used to create a repo in
+`calvix-clients`, if the person doing it is a member of **both** orgs.
+
+- GitHub's REST docs for
+  [creating a repository using a template](https://docs.github.com/en/rest/repos/repos#create-a-repository-using-a-template):
+  "If the repository is not public, the authenticated user must own or be a
+  member of an organization that owns the repository", and for the new owner,
+  "the authenticated user must be a member of the specified organization."
+- **How sure:** fairly, not certain. Those two rules describe this case, but no
+  page says "across organizations" outright, and it has not been tried here.
+- An agent's GitHub App is not an org member, so expect a person to do it.
+- The new repo gets the template's files only. Secrets, variables,
+  environments and branch rules must be set up again.
+
+```sh
+gh repo create calvix-clients/NEW-SITE --private --template Calvixio/template-site
+```
 
 ## Things to know
 

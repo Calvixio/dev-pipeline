@@ -1,0 +1,165 @@
+name: site-check
+
+# Reusable PR check for static client sites on Cloudflare Pages: HTML files,
+# sometimes built from a package.json, with optional Pages Functions in
+# functions/.
+#
+#   1. If package.json exists: npm ci, then the build (unless has_build: false).
+#   2. Validate every .html file in the output directory.
+#   3. Check internal links offline (scripts/site-links.mjs).
+#   4. If functions/ exists: compile it with wrangler, as the deploy does.
+#
+# Takes no secrets and deploys nothing.
+
+on:
+  workflow_call:
+    inputs:
+      output_directory:
+        description: >
+          The directory to publish, relative to the repo root, e.g. public or
+          dist. Never the root itself: that would publish the README, the
+          workflows and the Functions source.
+        type: string
+        required: true
+      has_build:
+        description: >
+          Run build_command when package.json exists. Set false for a repo
+          whose package.json has no build step; npm ci still runs. Ignored
+          when there is no package.json.
+        type: boolean
+        default: true
+      build_command:
+        type: string
+        default: npm run build
+      node_version:
+        description: Node.js version for actions/setup-node.
+        type: string
+        default: "24"
+      wrangler_version:
+        description: Keep equal to deploy-pages.yml's, so the PR compiles Functions the way the deploy will.
+        type: string
+        default: "4.173.1"
+      html_validate_version:
+        type: string
+        default: "11.29.0"
+      pipeline_repository:
+        type: string
+        default: Calvixio/dev-pipeline
+      pipeline_ref:
+        description: Keep this equal to the @ref in your `uses:` line. The v1 default does not include the site profile, so always set it.
+        type: string
+        default: v1
+      timeout_minutes:
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: build + html + links + functions
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    env:
+      OUTPUT_DIR: ${{ inputs.output_directory }}
+      WRANGLER_SEND_METRICS: "false"
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      - name: Check inputs
+        run: |
+          if ! [[ "$OUTPUT_DIR" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "$OUTPUT_DIR" == *..* ]]; then
+            echo "::error::output_directory must be a directory inside the repo, such as public or dist, and not the repo root."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fetched into the workspace (checkout cannot write outside it), then
+      # moved to RUNNER_TEMP so the site's build never sees it.
+      - name: Fetch dev-pipeline scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.pipeline_repository }}
+          ref: ${{ inputs.pipeline_ref }}
+          path: .dev-pipeline
+          sparse-checkout: |
+            config
+            scripts
+          persist-credentials: false
+      - name: Move dev-pipeline scripts out of the workspace
+        env:
+          PIPELINE_REF: ${{ inputs.pipeline_ref }}
+        run: |
+          mv .dev-pipeline "$RUNNER_TEMP/dev-pipeline"
+          if [ ! -f "$RUNNER_TEMP/dev-pipeline/scripts/site-links.mjs" ]; then
+            echo "::error::pipeline_ref '$PIPELINE_REF' has no scripts/site-links.mjs. Set pipeline_ref equal to the @ref in your uses: line."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          # v7 turns npm caching on by itself when package.json names npm as
+          # its package manager; a site without a lockfile would then fail.
+          package-manager-cache: false
+
+      - name: Install
+        if: hashFiles('package.json') != ''
+        run: npm ci
+
+      - name: Build
+        if: inputs.has_build && hashFiles('package.json') != ''
+        env:
+          CMD: ${{ inputs.build_command }}
+        run: bash -eo pipefail -c "$CMD"
+
+      - name: Check the output directory
+        run: |
+          if [ ! -f "$OUTPUT_DIR/index.html" ]; then
+            echo "::error::$OUTPUT_DIR/index.html does not exist. Check output_directory, and that the build writes there."
+            exit 1
+          fi
+
+      # Outside the site's project, so it never touches its lockfile.
+      - name: Install the checkers
+        id: checkers
+        env:
+          WRANGLER: ${{ inputs.wrangler_version }}
+          HTML_VALIDATE: ${{ inputs.html_validate_version }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dev-pipeline/scripts" --no-save --no-audit --no-fund \
+            "wrangler@$WRANGLER" "html-validate@$HTML_VALIDATE" parse5@8.1.1
+
+      # The three checks below each run even if an earlier one failed, so one
+      # run reports everything. The rules are the HTML standard's, not a style guide
+      # (config/htmlvalidate.site.json). A repo's own .htmlvalidate.* replaces
+      # them.
+      - name: Validate HTML
+        run: |
+          args=(--config "$RUNNER_TEMP/dev-pipeline/config/htmlvalidate.site.json")
+          if compgen -G ".htmlvalidate.*" > /dev/null; then
+            echo "Using this repo's own .htmlvalidate config."
+            args=()
+          fi
+          "$RUNNER_TEMP/dev-pipeline/scripts/node_modules/.bin/html-validate" "${args[@]}" --ext html "$OUTPUT_DIR"
+
+      - name: Check internal links
+        if: ${{ !cancelled() && steps.checkers.outcome == 'success' }}
+        run: node "$RUNNER_TEMP/dev-pipeline/scripts/site-links.mjs" "$OUTPUT_DIR" functions
+
+      # Bundles every route, so a syntax error or a missing import fails here
+      # and not in the deploy. It does not run the code or check types.
+      - name: Compile Pages Functions
+        if: ${{ !cancelled() && steps.checkers.outcome == 'success' }}
+        run: |
+          if [ ! -d functions ]; then
+            echo "No functions/ directory, skipping."
+            exit 0
+          fi
+          "$RUNNER_TEMP/dev-pipeline/scripts/node_modules/.bin/wrangler" pages functions build functions \
+            --outdir "$RUNNER_TEMP/functions-build" --build-output-directory "$OUTPUT_DIR"

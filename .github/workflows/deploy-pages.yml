@@ -1,0 +1,241 @@
+name: deploy-pages
+
+# Deploys a static client site (with optional Pages Functions in functions/)
+# to a Cloudflare Pages Direct Upload project with `wrangler pages deploy`.
+#
+#   target: staging     branch alias "staging": https://staging.<project>.pages.dev
+#                       GitHub environment "staging".
+#   target: production  the live site. Refuses any ref but main.
+#                       GitHub environment "production".
+#
+# THE PRODUCTION APPROVAL IS A SETTING, NOT CODE. The job waits for a person
+# only if the "production" environment has required reviewers, and GitHub
+# offers those on private repos only with Enterprise Cloud, not Free, Pro or
+# Team. Without them the job starts at once, so call production only from
+# workflow_dispatch: the person who starts it is the approval. See README,
+# "Site profile".
+#
+# Order: check secrets and ref, npm ci and build (no token), check the Pages
+# project, deploy, then check Cloudflare put it in the right environment.
+#
+# No smoke test and no automatic rollback. To undo a production deploy, roll
+# back in the Cloudflare dashboard (the project's Deployments list).
+#
+# Secrets: CLOUDFLARE_API_TOKEN reaches only the project check and the deploy,
+# through env, never on a command line. Both secrets belong in the GitHub
+# environment, not the repository.
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        description: The Cloudflare Pages project. It must already exist, as a Direct Upload project with production branch main.
+        type: string
+        required: true
+      output_directory:
+        description: >
+          The directory to publish, relative to the repo root, e.g. public or
+          dist. Never the root itself: that would publish the README, the
+          workflows and the Functions source.
+        type: string
+        required: true
+      target:
+        description: staging or production. Also the name of the GitHub environment the job runs in.
+        type: string
+        required: true
+      has_build:
+        description: >
+          Run build_command when package.json exists. Set false for a repo
+          whose package.json has no build step; npm ci still runs. Ignored
+          when there is no package.json.
+        type: boolean
+        default: true
+      build_command:
+        type: string
+        default: npm run build
+      node_version:
+        type: string
+        default: "24"
+      wrangler_version:
+        description: Keep equal to site-check.yml's.
+        type: string
+        default: "4.173.1"
+      pipeline_repository:
+        type: string
+        default: Calvixio/dev-pipeline
+      pipeline_ref:
+        description: Keep this equal to the @ref in your `uses:` line. The v1 default does not include the site profile, so always set it.
+        type: string
+        default: v1
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        description: >-
+          Account permission "Cloudflare Pages: Edit", on the hosting account
+          only. The caller must pass it by name, even when it exists only as a
+          secret of the environment. GitHub then resolves it inside this job's
+          environment. Not passed, it is empty. Never `secrets: inherit`.
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        description: The hosting account's ID. Passed by name, like the token.
+        required: true
+    outputs:
+      url:
+        description: This deployment's own URL, which never changes.
+        value: ${{ jobs.deploy.outputs.url }}
+      alias:
+        description: The branch alias URL (staging), if Cloudflare returned one.
+        value: ${{ jobs.deploy.outputs.alias }}
+      deployment_id:
+        description: The Pages deployment ID.
+        value: ${{ jobs.deploy.outputs.deployment_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy to pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Declared here because a reusable workflow's caller job cannot take
+    # `environment:`. Never built from the raw input, so a mistyped target
+    # cannot create an environment or reach production; "Check ref and inputs"
+    # then stops it.
+    environment:
+      name: ${{ inputs.target == 'production' && 'production' || 'staging' }}
+      url: ${{ steps.deployed.outputs.alias || steps.deployed.outputs.url }}
+    permissions:
+      contents: read
+    outputs:
+      url: ${{ steps.deployed.outputs.url }}
+      alias: ${{ steps.deployed.outputs.alias }}
+      deployment_id: ${{ steps.deployed.outputs.deployment_id }}
+    env:
+      PROJECT: ${{ inputs.project_name }}
+      OUTPUT_DIR: ${{ inputs.output_directory }}
+      TARGET: ${{ inputs.target }}
+      WRANGLER_SEND_METRICS: "false"
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      # First, so nothing from the repo runs on the wrong ref or with a
+      # secret missing. Only "is it set" reaches this step.
+      - name: Check ref and inputs
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          case "$TARGET" in
+            staging) ;;
+            production)
+              if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+                echo "::error::Refusing to deploy $GITHUB_REF to production; only refs/heads/main may deploy."
+                exit 1
+              fi ;;
+            *) echo "::error::target must be staging or production."; exit 1 ;;
+          esac
+          if ! [[ "$PROJECT" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+            echo "::error::project_name must be a Pages project name (a-z, 0-9 and -). Is the caller's variable set?"
+            exit 1
+          fi
+          if ! [[ "$OUTPUT_DIR" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "$OUTPUT_DIR" == *..* ]]; then
+            echo "::error::output_directory must be a directory inside the repo, such as public or dist, and not the repo root."
+            exit 1
+          fi
+          if [ "$HAS_TOKEN" != "true" ] || [ "$HAS_ACCOUNT" != "true" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is empty. Both must be secrets of the '$TARGET' environment, and the caller job must pass each by name in its secrets: section."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch dev-pipeline scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.pipeline_repository }}
+          ref: ${{ inputs.pipeline_ref }}
+          path: .dev-pipeline
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Move dev-pipeline scripts out of the workspace
+        env:
+          PIPELINE_REF: ${{ inputs.pipeline_ref }}
+        run: |
+          mv .dev-pipeline "$RUNNER_TEMP/dev-pipeline"
+          if [ ! -f "$RUNNER_TEMP/dev-pipeline/scripts/pages-deploy.mjs" ]; then
+            echo "::error::pipeline_ref '$PIPELINE_REF' has no scripts/pages-deploy.mjs. Set pipeline_ref equal to the @ref in your uses: line."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          package-manager-cache: false
+
+      - name: Install
+        if: hashFiles('package.json') != ''
+        run: npm ci
+
+      - name: Build
+        if: inputs.has_build && hashFiles('package.json') != ''
+        env:
+          CMD: ${{ inputs.build_command }}
+        run: bash -eo pipefail -c "$CMD"
+
+      - name: Check the output directory
+        run: |
+          if [ ! -f "$OUTPUT_DIR/index.html" ]; then
+            echo "::error::$OUTPUT_DIR/index.html does not exist. Check output_directory, and that the build writes there."
+            exit 1
+          fi
+
+      # Before any step that holds the token, and outside the site's project.
+      - name: Install wrangler
+        env:
+          WRANGLER: ${{ inputs.wrangler_version }}
+        run: npm install --prefix "$RUNNER_TEMP/wrangler" --no-save --no-audit --no-fund "wrangler@$WRANGLER"
+
+      # Cloudflare picks production or preview by comparing --branch with the
+      # project's production branch, so a wrong setting there could send a
+      # staging deploy live.
+      - name: Check the Pages project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node "$RUNNER_TEMP/dev-pipeline/scripts/pages-deploy.mjs" check-project "$PROJECT"
+
+      # Run from the repo root: wrangler takes Functions from ./functions, not
+      # from the output directory.
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          branch=staging
+          if [ "$TARGET" = production ]; then branch=main; fi
+          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-output.ndjson" \
+            "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" pages deploy "$OUTPUT_DIR" \
+            --project-name "$PROJECT" --branch "$branch" --commit-hash "$GITHUB_SHA" --commit-dirty=true
+
+      - name: Check what was deployed
+        id: deployed
+        run: |
+          node "$RUNNER_TEMP/dev-pipeline/scripts/pages-deploy.mjs" read-output \
+            "$RUNNER_TEMP/wrangler-output.ndjson" "$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          URL: ${{ steps.deployed.outputs.url }}
+          ALIAS: ${{ steps.deployed.outputs.alias }}
+          ID: ${{ steps.deployed.outputs.deployment_id }}
+        run: |
+          {
+            echo "### Deployed to $TARGET"
+            echo
+            echo "- Pages project: $PROJECT"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- This deployment: $URL"
+            if [ -n "$ALIAS" ]; then echo "- Alias: $ALIAS"; fi
+            echo "- Deployment ID: \`$ID\`"
+          } >> "$GITHUB_STEP_SUMMARY"
